@@ -1,12 +1,21 @@
 # Changelog
 
+## v0.1.3
+
+- When **SpotifyRS local** doesn't show up in Spotify, the pairing message now says what to check: the same network, firewall access, and device isolation. A troubleshooting section is in the README.
+- Soloist's output is saved to `soloist.log`, and a failed start shows Soloist's last message. Soloist now has 30 seconds to start, so a slow first launch is no longer stopped.
+- If a Soloist is already running at the address, SpotifyRS says it is reusing that instance.
+
+### Downloads
+
+- **Windows x64.** Extract `SpotifyRS-Windows-x64.zip` and open `spotifyrs.exe`.
+- **Linux x86_64.** Make `SpotifyRS-Linux-x86_64.AppImage` executable and launch it.
+- **Checksums.** Verify either download with `SHA256SUMS.txt`.
+
 ## v0.1.2
 
 - Click or drag the progress bar to seek in the demo, Soloist, or Spotify Connect when the active device permits it. Hover to preview the time, or focus the bar and use the arrow keys to move five seconds.
 - Open **Up next** from the player or sidebar to see the current track and upcoming songs while browsing. The panel follows track and shuffle changes and can be refreshed manually.
-- When **SpotifyRS local** doesn't show up in Spotify, the pairing message now says what to check: the same network, firewall access, and device isolation. A troubleshooting section is in the README.
-- Soloist's output is saved to `soloist.log`, and a failed start shows Soloist's last message. Soloist now has 30 seconds to start, so a slow first launch is no longer stopped.
-- If a Soloist is already running at the address, SpotifyRS says it is reusing that instance.
 - The silent demo now advances to the next track when a song ends, including in shuffle mode.
 
 ### Downloads
