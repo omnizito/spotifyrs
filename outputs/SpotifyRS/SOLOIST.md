@@ -10,6 +10,13 @@ O SpotifyRS pode iniciar e controlar o Soloist a partir da página **Ligações*
 
 O SpotifyRS guarda o caminho do executável e o endereço local ao fechar. Marca **Iniciar e ativar Soloist ao abrir** para o SpotifyRS ligar o Soloist e ativar a reprodução neste computador assim que estiver emparelhado e inativo. A ativação automática é feita uma vez por arranque. A chave só é guardada quando selecionas **Guardar chave neste PC** e carregas em **Iniciar e ligar Soloist**. O Soloist recebe a chave como argumento de arranque, acessível a processos com permissões suficientes.
 
+## Se «SpotifyRS local» não aparecer no Spotify
+
+- **Mesma rede.** Abre o Spotify num telemóvel ou computador ligado à mesma rede Wi-Fi ou LAN. Redes de convidados e dados móveis não funcionam, e alguns routers isolam os dispositivos entre si.
+- **Firewall.** No primeiro arranque, o Windows pode perguntar se permites o Soloist. Permite-o em redes privadas e define a rede Wi-Fi como **Privada** nas definições do Windows. No Linux, permite mDNS (UDP 5353) e o Soloist na firewall.
+- **Outro Soloist já a correr.** Se o endereço já estiver em uso por outro Soloist, o SpotifyRS liga-se a ele e avisa. Essa instância mantém o nome com que foi iniciada. Fecha-a ou muda o endereço em **Ligações**.
+- **Registo do Soloist.** O SpotifyRS guarda a saída do Soloist em `soloist.log`, em `%LOCALAPPDATA%\SpotifyRS` no Windows ou `~/.config/spotifyrs` no Linux. Se o Soloist não arrancar, a barra de estado mostra a última mensagem.
+
 ## Escolher o que ouvir
 
 - **Explorar.** Cola um link direto de faixa do Spotify ou um URI `spotify:track:…` e escolhe **Ouvir link**. O SpotifyRS abre a faixa no Soloist.

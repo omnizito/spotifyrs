@@ -15,6 +15,9 @@ const EXE: &str = if cfg!(windows) {
     "soloist"
 };
 
+pub const DEVICE_NAME: &str = "SpotifyRS local";
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub struct LocalSoloist(Child);
 
 impl Drop for LocalSoloist {
@@ -29,6 +32,44 @@ impl Drop for LocalSoloist {
 fn path_file() -> Option<PathBuf> {
     Some(settings::config_dir()?.join("soloist-path.txt"))
 }
+
+/// Soloist's own output, kept so a failed start or a device that never shows
+/// up in Spotify can be diagnosed. Replaced on every start.
+pub fn log_file() -> Option<PathBuf> {
+    Some(settings::config_dir()?.join("soloist.log"))
+}
+
+fn open_log() -> Option<(PathBuf, fs::File, fs::File)> {
+    let path = log_file()?;
+    fs::create_dir_all(path.parent()?).ok()?;
+    let out = fs::File::create(&path).ok()?;
+    let err = out.try_clone().ok()?;
+    Some((path, out, err))
+}
+
+/// The last meaningful line Soloist printed, so the user sees why it stopped.
+fn last_log_line(path: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let line = text.lines().rev().map(str::trim).find(|line| !line.is_empty())?;
+    let line = if key.is_empty() {
+        line.to_owned()
+    } else {
+        line.replace(key, "***")
+    };
+    Some(line.chars().take(200).collect())
+}
+
+fn with_details(message: String, log: Option<&Path>, key: &str) -> String {
+    let Some(path) = log else { return message };
+    let file = path.to_string_lossy();
+    match last_log_line(path, key) {
+        Some(line) => format!("{message} Detalhes: {line} ({file})"),
+        None => format!("{message} Detalhes: {file}"),
+    }
+}
+
+pub const REUSED: &str =
+    "A usar um Soloist que já estava a correr neste endereço. No Spotify, aparece com o nome com que foi iniciado.";
 
 fn is_soloist(path: &Path) -> bool {
     let named_soloist = path
@@ -120,7 +161,7 @@ pub fn start(
                 None => Some("Não foi possível guardar a chave no cofre do sistema."),
             }
         } else {
-            None
+            Some(REUSED)
         };
         return Ok((None, note.map(str::to_owned)));
     }
@@ -141,12 +182,26 @@ pub fn start(
     }
     let mut command = Command::new(path);
     command
-        .args(["--device-name", "SpotifyRS local", "--api-key", key, "--ws"])
+        .args(["--device-name", DEVICE_NAME, "--api-key", key, "--ws"])
         .arg(address.to_string())
         .args(["--cache-size", "100"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stdio::null());
+    // Keep Soloist's output instead of discarding it: when the device does not
+    // appear in Spotify, this log is the only place that says why.
+    let log = match open_log() {
+        Some((path, out, err)) => {
+            command.stdout(out).stderr(err);
+            Some(path)
+        }
+        None => {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            None
+        }
+    };
+    // Soloist runs from its own folder so it finds files shipped beside it.
+    if let Some(folder) = path.parent() {
+        command.current_dir(folder);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -157,7 +212,9 @@ pub fn start(
             .spawn()
             .map_err(|error| format!("Não foi possível iniciar o Soloist: {error}"))?,
     );
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // The first start on a new machine can be slow (antivirus scans of a fresh
+    // download, cache creation), so allow more than a few seconds.
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Arranque do Soloist cancelado.".into());
@@ -170,7 +227,11 @@ pub fn start(
             return Err(if status.code() == Some(10) {
                 "Esta versão do Soloist expirou. Descarrega a versão oficial mais recente.".into()
             } else {
-                format!("O Soloist terminou ao iniciar ({status}). Verifica a chave, a versão e se já existe outra instância.")
+                with_details(
+                    format!("O Soloist terminou ao iniciar ({status}). Verifica a chave, a versão e se já existe outra instância."),
+                    log.as_deref(),
+                    key,
+                )
             });
         }
         if TcpStream::connect_timeout(&address, Duration::from_millis(150)).is_ok() {
@@ -189,7 +250,11 @@ pub fn start(
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err("O Soloist não ficou disponível. Verifica a chave e se a porta está livre.".into())
+    Err(with_details(
+        "O Soloist não ficou disponível. Verifica a chave e se a porta está livre.".into(),
+        log.as_deref(),
+        key,
+    ))
 }
 
 const KEY_TARGET: &str = "SpotifyRS/Soloist";
@@ -204,4 +269,22 @@ fn store_key(key: &str) -> std::io::Result<()> {
 
 pub fn forget_key() -> std::io::Result<()> {
     credentials::delete(KEY_TARGET)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_details_show_the_last_log_line_without_the_key() {
+        let dir = env::temp_dir().join(format!("spotifyrs-log-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("soloist.log");
+        fs::write(&log, "starting\nlogin failed for key SECRET123\n\n").unwrap();
+        let message = with_details("Falhou.".into(), Some(&log), "SECRET123");
+        assert!(message.starts_with("Falhou. Detalhes: login failed for key ***"));
+        assert!(!message.contains("SECRET123"));
+        assert_eq!(with_details("Falhou.".into(), None, "k"), "Falhou.");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
