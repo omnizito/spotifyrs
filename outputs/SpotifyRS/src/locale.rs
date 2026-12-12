@@ -68,7 +68,8 @@ pub fn english(message: &str) -> Cow<'_, str> {
         "A autorização guardada expirou. Volta a autorizar em Ligações." => "The saved authorisation expired. Authorise again in Connections.",
         "Não foi possível contactar o serviço de autenticação. Verifica a ligação." => "Could not reach the authentication service. Check your connection.",
         "A resposta de autenticação não é válida." => "The authentication response is invalid.",
-        crate::soloist::PAIR_REQUIRED => "Select Soloist in the Spotify app’s device list to pair your account.",
+        crate::soloist::PAIR_REQUIRED => "Open Spotify on a phone or computer on the same network and pick “SpotifyRS local” under devices. If it isn’t listed, allow Soloist through the firewall on private networks and check that the network doesn’t isolate devices.",
+        crate::soloist_launcher::REUSED => "Using a Soloist that was already running at this address. Spotify lists it under the name it was started with.",
         "Usa um endereço local como 127.0.0.1:9090." => "Use a local address such as 127.0.0.1:9090.",
         "O Soloist só pode ser ligado por loopback, com uma porta válida." => "Connect Soloist using a loopback address and a valid port.",
         "Soloist indisponível. Inicia-o com --ws 127.0.0.1:9090." => "Soloist is unavailable. Start it with --ws 127.0.0.1:9090.",
@@ -141,6 +142,9 @@ fn formatted_message(message: &str) -> Cow<'_, str> {
             return Cow::Owned(format!("{translated_prefix}{detail}{translated_suffix}"));
         }
     }
+    if let Some((status, detail)) = message.split_once(" Detalhes: ") {
+        return Cow::Owned(format!("{} Details: {detail}", english(status)));
+    }
     if let Some(status) =
         message.strip_suffix(" Não foi possível guardar a autorização no cofre do sistema.")
     {
@@ -154,6 +158,7 @@ fn formatted_message(message: &str) -> Cow<'_, str> {
         "Chave guardada. Será usada no próximo arranque do Soloist.",
         "Não foi possível guardar a chave no cofre do sistema.",
         "O Soloist arrancou, mas não foi possível guardar a chave no cofre do sistema.",
+        crate::soloist_launcher::REUSED,
     ] {
         if let Some(status) = message
             .strip_suffix(note)
@@ -163,4 +168,25 @@ fn formatted_message(message: &str) -> Cow<'_, str> {
         }
     }
     Cow::Borrowed(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::english;
+
+    #[test]
+    fn translates_soloist_notes_and_keeps_log_details() {
+        let reused = format!(
+            "{} {}",
+            crate::soloist::PAIR_REQUIRED,
+            crate::soloist_launcher::REUSED
+        );
+        assert!(english(&reused).starts_with("Open Spotify on a phone"));
+        assert!(english(&reused).ends_with("the name it was started with."));
+        let failed = "O Soloist não ficou disponível. Verifica a chave e se a porta está livre. Detalhes: zeroconf: bind failed (/tmp/soloist.log)";
+        assert_eq!(
+            english(failed),
+            "Soloist did not become available. Check the key and whether the port is free. Details: zeroconf: bind failed (/tmp/soloist.log)"
+        );
+    }
 }

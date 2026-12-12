@@ -1043,7 +1043,14 @@ mod tests {
         })
         .unwrap();
         assert!(snapshot().busy);
-        assert_eq!(snapshot().status, crate::soloist::PAIR_REQUIRED);
+        assert_eq!(
+            snapshot().status,
+            format!(
+                "{} {}",
+                crate::soloist::PAIR_REQUIRED,
+                crate::soloist_launcher::REUSED
+            )
+        );
         tx.send(Command::Refresh).unwrap();
         assert!(snapshot().busy);
         assert!(snapshot().playback.device.unwrap().is_active);

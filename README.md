@@ -36,6 +36,13 @@ The demo is silent and works without a Spotify account. To hear music, choose wh
 
 With Soloist connected, paste a Spotify track link into **Home** and choose **Play link**, or open **Up next** to pick an upcoming track. If you want the app to activate this computer whenever it opens, enable **Start and activate Soloist on launch**. [Soloist setup guide (Portuguese)](outputs/SpotifyRS/SOLOIST.md)
 
+### If SpotifyRS local doesn't appear in Spotify
+
+- **Same network.** Open Spotify on a phone or computer on the same Wi-Fi or LAN as this PC. Guest networks and mobile data don't work, and some routers isolate devices from one another.
+- **Firewall.** The first time Soloist starts, Windows may ask whether to allow it. Allow it on private networks and set the Wi-Fi to **Private** in Windows settings. On Linux, allow mDNS (UDP 5353) and Soloist in your firewall.
+- **Another Soloist already running.** If something else already uses the Soloist address, SpotifyRS connects to it and says so. That instance keeps the name it was started with. Close it, or change the address in **Connections**.
+- **Soloist's log.** SpotifyRS saves Soloist's output to `soloist.log` in `%LOCALAPPDATA%\SpotifyRS` on Windows or `~/.config/spotifyrs` on Linux. If Soloist fails to start, the status line shows its last message.
+
 ### Bring in your library
 
 In your Spotify developer app, register `http://127.0.0.1:8888/callback` as the redirect URI. Copy the **Client ID** to **Connections → Authorise library** and complete the sign-in in your browser. You can then browse saved tracks, search by title or artist, and explore playlists with their artwork. Spotify allows track listings for playlists you own or collaborate on. For other playlists, choose **Open in Spotify**. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)

@@ -7,7 +7,7 @@ use std::{
 use tungstenite::{protocol::WebSocketConfig, Message};
 
 pub const PAIR_REQUIRED: &str =
-    "Seleciona o Soloist nos dispositivos da aplicação Spotify para emparelhar a conta.";
+    "Abre o Spotify num telemóvel ou computador na mesma rede e escolhe «SpotifyRS local» nos dispositivos. Se não aparecer, permite o Soloist na firewall em redes privadas e confirma que a rede não isola os dispositivos.";
 
 pub fn endpoint(value: &str) -> Result<SocketAddr, String> {
     let addr: SocketAddr = value
