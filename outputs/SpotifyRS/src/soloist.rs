@@ -40,6 +40,14 @@ pub fn seek(addr: SocketAddr, position_ms: u64) -> Result<Value, String> {
     )
 }
 
+pub fn set_shuffle(addr: SocketAddr, enabled: bool) -> Result<Value, String> {
+    exchange(
+        addr,
+        "set_shuffle",
+        json!({"type":"command","command":"set_shuffle","enabled":enabled}),
+    )
+}
+
 pub fn set_volume(addr: SocketAddr, volume: u8) -> Result<Value, String> {
     exchange(
         addr,
@@ -138,6 +146,7 @@ pub fn playback(v: &Value) -> Playback {
     });
     let mut p = Playback {
         is_playing: v["status"] == "playing",
+        shuffle_state: v["options"]["shuffle"].as_bool(),
         progress_ms,
         item: entity_item(&v["item"]),
         device: Some(Device {

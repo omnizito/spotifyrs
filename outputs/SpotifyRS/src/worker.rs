@@ -625,6 +625,11 @@ pub fn run(
                     .or_else(|| seek.map(|(_, ms)| crate::soloist::seek(addr, ms)))
                     .or_else(|| action.map(|name| crate::soloist::request(addr, name)))
                     .or_else(|| match command {
+                        Command::SetShuffle(enabled)
+                            if state.fresh && state.playback.can_shuffle() =>
+                        {
+                            Some(crate::soloist::set_shuffle(addr, enabled))
+                        }
                         Command::SetVolume(volume)
                             if state.fresh
                                 && state
@@ -982,6 +987,65 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
     use tungstenite::Message;
+
+    #[test]
+    fn soloist_shuffle_follows_confirmed_playback_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let exchange = |expected: Value, reply: Value| {
+                let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+                let request = socket.read().unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(request.to_text().unwrap()).unwrap(),
+                    expected
+                );
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .unwrap();
+            };
+            let report_state = |enabled: bool| {
+                exchange(
+                    json!({"type":"command", "command":"get_state"}),
+                    json!({"type":"playback_state", "is_active":true, "options":{"shuffle":enabled}}),
+                );
+            };
+            report_state(false);
+            for enabled in [true, false] {
+                exchange(
+                    json!({"type":"command", "command":"set_shuffle", "enabled":enabled}),
+                    json!({"type":"command_result", "command":"set_shuffle"}),
+                );
+                report_state(enabled);
+            }
+        });
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (events, updates) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run(rx, Arc::new(AtomicBool::new(false)), |state| {
+                events.send(state).unwrap();
+            });
+        });
+        let snapshot = || updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        tx.send(Command::Soloist {
+            address,
+            activate: false,
+        })
+        .unwrap();
+        let initial = snapshot();
+        assert!(initial.fresh && initial.playback.can_shuffle());
+        assert_eq!(initial.playback.shuffle_state, Some(false));
+        for enabled in [true, false] {
+            tx.send(Command::SetShuffle(enabled)).unwrap();
+            assert!(snapshot().busy);
+            let confirmed = snapshot();
+            assert!(!confirmed.busy);
+            assert_eq!(confirmed.playback.shuffle_state, Some(enabled));
+        }
+        tx.send(Command::Stop).unwrap();
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
 
     #[test]
     fn startup_activates_soloist_once_after_pairing() {
