@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.4
+
+- Fix the Shuffle button in Soloist mode. The player now sends the shuffle command and shows the state reported by Soloist.
+
 ## v0.1.3
 
 - When **SpotifyRS local** doesn't show up in Spotify, the pairing message now says what to check: the same network, firewall access, and device isolation. A troubleshooting section is in the README.
