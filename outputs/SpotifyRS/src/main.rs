@@ -60,6 +60,9 @@ fn render(ui: &AppWindow, state: Snapshot, library_changed: bool, playlists_chan
     ui.set_can_toggle(state.fresh && p.permits(if p.is_playing { "pausing" } else { "resuming" }));
     ui.set_can_seek(state.fresh && p.can_seek());
     ui.set_can_next(state.fresh && p.permits("skipping_next"));
+    ui.set_repeat_mode(p.repeat_state.as_str().into());
+    ui.set_can_repeat(state.fresh && p.next_repeat().is_some());
+    ui.set_smart_shuffle(state.smart.is_some());
     ui.set_shuffled(p.shuffle_state.unwrap_or(false));
     ui.set_can_shuffle(state.fresh && p.can_shuffle());
     ui.set_can_previous(state.fresh && p.permits("skipping_prev"));
@@ -496,6 +499,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     bind!(on_refresh, Command::Refresh);
     bind!(on_toggle, Command::Toggle);
+    bind!(on_cycle_repeat, Command::CycleRepeat);
+    bind!(on_enable_smart, Command::SmartShuffle);
     bind!(on_next, Command::Next);
     bind!(on_previous, Command::Previous);
     {

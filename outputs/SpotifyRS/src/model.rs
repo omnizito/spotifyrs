@@ -132,8 +132,32 @@ pub struct Actions {
     pub disallows: HashMap<String, bool>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    Off,
+    Context,
+    Track,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Repeat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Context => "context",
+            Self::Track => "track",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Playback {
+    #[serde(default)]
+    pub repeat_state: Repeat,
     #[serde(default)]
     pub is_playing: bool,
     pub shuffle_state: Option<bool>,
@@ -155,6 +179,22 @@ impl Playback {
             && self.device.as_ref().is_some_and(|device| {
                 device.is_active && device.id.as_deref().is_some_and(|id| !id.is_empty())
             })
+    }
+
+    pub fn next_repeat(&self) -> Option<Repeat> {
+        if self.device.as_ref()?.id.as_deref()?.is_empty() {
+            return None;
+        }
+        let context = self.permits("toggling_repeat_context");
+        let track = self.permits("toggling_repeat_track");
+        match self.repeat_state {
+            Repeat::Off if context => Some(Repeat::Context),
+            Repeat::Off if track => Some(Repeat::Track),
+            Repeat::Context if context && track => Some(Repeat::Track),
+            Repeat::Context if context => Some(Repeat::Off),
+            Repeat::Track if track => Some(Repeat::Off),
+            _ => None,
+        }
     }
 
     pub fn can_shuffle(&self) -> bool {
@@ -181,6 +221,7 @@ pub fn demo_playback(index: usize, playing: bool) -> Playback {
     Playback {
         is_playing: playing,
         shuffle_state: Some(false),
+        repeat_state: Repeat::Off,
         progress_ms: Some(72_000),
         item: Some(demo_track(index)),
         device: Some(Device {

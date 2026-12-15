@@ -6,6 +6,10 @@ Companion desktop experimental em **Rust + Slint**. A interface abre em inglês 
 
 Abre o SpotifyRS e escolhe **Experimentar demo** no ecrã inicial. Podes abrir três playlists de exemplo, pesquisar seis faixas fictícias, consultar a fila e testar os controlos. Este modo é silencioso e funciona sem credenciais. Quando a reprodução aleatória está ativa, as setas ficam verdes e aparece um ponto verde por baixo delas.
 
+Com acesso ao catálogo, o primeiro clique ativa o Shuffle normal, o segundo ativa o **Shuffle inteligente** (estrela) e o terceiro desliga. Este modo local do SpotifyRS pesquisa outra faixa do artista atual e adiciona-a à fila do dispositivo. Depois de adicionar uma sugestão, espera três mudanças de faixa para voltar a sugerir. Evita faixas recentes e as que já aparecem na fila. Desligar o modo mantém as músicas já adicionadas. Na demonstração, distribui as seis faixas de exemplo para espaçar músicas do mesmo artista.
+
+O botão **Repetir**, à direita de **Seguinte**, alterna entre repetir tudo, repetir a faixa e desligar. O ponto verde indica que a repetição está ativa. O **1** entre as setas indica que a faixa atual se vai repetir. O botão da fila fica junto ao volume.
+
 Para ouvir música neste computador, liga o Soloist e escolhe uma faixa da fila, cola um link ou pesquisa pelo nome depois de autorizar o catálogo. O [guia do Soloist](SOLOIST.md) explica a configuração.
 
 ## Ligar a conta Premium

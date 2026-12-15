@@ -1,4 +1,4 @@
-use crate::model::{Artist, Device, Item, Playback};
+use crate::model::{Artist, Device, Item, Playback, Repeat};
 use serde_json::{json, Value};
 use std::{
     net::{SocketAddr, TcpStream},
@@ -24,6 +24,15 @@ pub fn request(addr: SocketAddr, command: &str) -> Result<Value, String> {
     exchange(addr, command, json!({"type":"command","command":command}))
 }
 
+pub fn enqueue(addr: SocketAddr, uri: &str) -> Result<(), String> {
+    exchange(
+        addr,
+        "add_to_queue",
+        json!({"type":"command","command":"add_to_queue","uri":uri}),
+    )
+    .map(|_| ())
+}
+
 pub fn play_track(addr: SocketAddr, uri: &str) -> Result<Value, String> {
     exchange(
         addr,
@@ -38,6 +47,28 @@ pub fn seek(addr: SocketAddr, position_ms: u64) -> Result<Value, String> {
         "seek",
         json!({"type":"command","command":"seek","position_ms":position_ms}),
     )
+}
+
+pub fn set_repeat(addr: SocketAddr, current: Repeat, next: Repeat) -> Result<Value, String> {
+    let send = |command: &str, enabled: bool| {
+        exchange(
+            addr,
+            command,
+            json!({"type":"command","command":command,"enabled":enabled}),
+        )
+    };
+    // Soloist exposes separate switches. Allow the first change to settle.
+    if current == Repeat::Context && next == Repeat::Track {
+        send("set_repeat_context", false)?;
+        std::thread::sleep(Duration::from_millis(600));
+    }
+    match next {
+        Repeat::Context => send("set_repeat_context", true),
+        Repeat::Track => send("set_repeat_track", true),
+        Repeat::Off if current == Repeat::Context => send("set_repeat_context", false),
+        Repeat::Off => send("set_repeat_track", false),
+        Repeat::Unknown => unreachable!(),
+    }
 }
 
 pub fn set_shuffle(addr: SocketAddr, enabled: bool) -> Result<Value, String> {
@@ -146,6 +177,7 @@ pub fn playback(v: &Value) -> Playback {
     });
     let mut p = Playback {
         is_playing: v["status"] == "playing",
+        repeat_state: serde_json::from_value(v["options"]["repeat"].clone()).unwrap_or_default(),
         shuffle_state: v["options"]["shuffle"].as_bool(),
         progress_ms,
         item: entity_item(&v["item"]),

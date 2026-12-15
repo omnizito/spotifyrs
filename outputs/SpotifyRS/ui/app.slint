@@ -490,8 +490,8 @@ export component AppWindow inherits Window {
     private property <int> columns: clamp(floor((content.width - 36px) / 152px), 3, 7);
     private property <int> start-index: min(root.first-pick, max(0, root.picks.length - root.columns));
     private property <bool> queue-dirty;
-    private property <string> queue-context: root.queue-open && (root.demo || root.connected) ?
-        (root.demo ? "demo" : root.soloist ? "soloist" : "connect") + "/" + root.volume-device + "/" + root.track-uri + "/" + (root.shuffled ? "1" : "0") : "";
+    private property <string> queue-context: (root.queue-open || root.smart-shuffle) && (root.demo || root.connected) ?
+        (root.demo ? "demo" : root.soloist ? "soloist" : "connect") + "/" + root.volume-device + "/" + root.track-uri + "/" + (root.smart-shuffle ? "2" : root.shuffled ? "1" : "0") + "/" + root.repeat-mode : "";
     changed queue-context => { root.refresh-queue(); }
     function refresh-queue() {
         root.queue-dirty = root.queue-context != "";
@@ -504,8 +504,14 @@ export component AppWindow inherits Window {
         interval: 30s; running: root.queue-open && root.connected && !root.demo;
         triggered => { root.refresh-queue(); }
     }
+    in property <string> repeat-mode;
+    in property <bool> can-repeat;
+    callback cycle-repeat();
     in property <bool> can-shuffle;
     in property <bool> shuffled;
+    in property <bool> smart-shuffle;
+    private property <bool> offer-smart: root.shuffled && !root.smart-shuffle && (root.demo || root.catalog-ready);
+    callback enable-smart();
     callback set-shuffle(bool);
     in property <bool> can-previous;
     in property <int> volume: -1;
@@ -1215,13 +1221,18 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         alignment: center; spacing: 14px;
                         PlaybackButton {
-                            glyph: @image-url("assets/shuffle.svg");
+                            glyph: root.smart-shuffle ? @image-url("assets/smart-shuffle.svg") : @image-url("assets/shuffle.svg");
                             label: !root.can-shuffle ? Language.text("Reprodução aleatória indisponível", "Shuffle unavailable") :
+                                root.offer-smart ? Language.text("Ativar Shuffle inteligente local", "Turn on local Smart Shuffle") :
+                                root.smart-shuffle ? Language.text("Desativar Shuffle inteligente", "Turn off Smart Shuffle") :
                                 root.shuffled ? Language.text("Desativar reprodução aleatória", "Turn shuffle off") :
                                 Language.text("Ativar reprodução aleatória", "Turn shuffle on");
                             active: root.shuffled;
                             enabled: root.can-shuffle && !root.busy;
-                            clicked => { root.set-shuffle(!root.shuffled); }
+                            clicked => {
+                                if root.offer-smart { root.enable-smart(); }
+                                else { root.set-shuffle(!root.shuffled); }
+                            }
                         }
                         PlaybackButton {
                             glyph: @image-url("assets/previous.svg");
@@ -1243,9 +1254,14 @@ export component AppWindow inherits Window {
                             clicked => { root.next(); }
                         }
                         PlaybackButton {
-                            glyph: @image-url("assets/queue.svg");
-                            label: Language.text("A seguir", "Up next"); active: root.queue-open;
-                            clicked => { root.queue-open = !root.queue-open; }
+                            glyph: root.repeat-mode == "track" ? @image-url("assets/repeat-one.svg") : @image-url("assets/repeat.svg");
+                            label: !root.can-repeat ? Language.text("Repetição indisponível", "Repeat unavailable") :
+                                root.repeat-mode == "track" ? Language.text("Repetir faixa", "Repeat one") :
+                                root.repeat-mode == "context" ? Language.text("Repetir tudo", "Repeat all") :
+                                Language.text("Repetição desligada", "Repeat off");
+                            active: root.repeat-mode == "track" || root.repeat-mode == "context";
+                            enabled: root.can-repeat && !root.busy;
+                            clicked => { root.cycle-repeat(); }
                         }
                     }
                     HorizontalLayout {
@@ -1266,7 +1282,12 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     width: 224px; alignment: center; spacing: 4px;
                     HorizontalLayout {
-                        height: 26px; spacing: 6px; padding-left: 48px;
+                        height: 38px; spacing: 6px; padding-left: 4px;
+                        PlaybackButton {
+                            glyph: @image-url("assets/queue.svg");
+                            label: Language.text("A seguir", "Up next"); active: root.queue-open;
+                            clicked => { root.queue-open = !root.queue-open; }
+                        }
                         Image {
                             width: 17px; height: 17px;
                             source: @image-url("assets/volume.svg");

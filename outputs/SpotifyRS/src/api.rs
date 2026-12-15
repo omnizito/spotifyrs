@@ -1,7 +1,7 @@
 use crate::{
     auth::{self, Session},
     library::{self, Cover, Playlist, PAGE_SIZE},
-    model::{track_uri, Device, Item, Playback},
+    model::{track_uri, Device, Item, Playback, Repeat},
 };
 use reqwest::{blocking::Client, Method, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize};
@@ -220,6 +220,15 @@ impl SpotifyApi {
         Ok(self.get("/me/player")?.unwrap_or_default())
     }
 
+    pub fn enqueue(&mut self, device: &str, uri: &str) -> Result<(), ApiError> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("uri", uri)
+            .append_pair("device_id", device)
+            .finish();
+        self.request(Method::POST, &format!("/me/player/queue?{query}"), None)
+            .map(|_| ())
+    }
+
     pub fn queue(&mut self) -> Result<Vec<Item>, ApiError> {
         #[derive(Deserialize)]
         struct Queue {
@@ -398,6 +407,15 @@ impl SpotifyApi {
         .map(|_| ())
     }
 
+    pub fn set_repeat(&mut self, device_id: &str, mode: Repeat) -> Result<(), ApiError> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("state", mode.as_str())
+            .append_pair("device_id", device_id)
+            .finish();
+        self.request(Method::PUT, &format!("/me/player/repeat?{query}"), None)
+            .map(|_| ())
+    }
+
     pub fn set_shuffle(&mut self, device_id: &str, enabled: bool) -> Result<(), ApiError> {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("state", if enabled { "true" } else { "false" })
@@ -540,6 +558,26 @@ mod tests {
                 .join()
                 .unwrap()
                 .starts_with(&format!("GET {path}?limit=20&offset=0 ")));
+        }
+    }
+
+    #[test]
+    fn smart_shuffle_enqueues_on_the_selected_device() {
+        let (mut api, server) = mock("204 No Content", "", "");
+        api.enqueue("device+1", "spotify:track:6rqhFgbbKwnb9MLmUQDhG6")
+            .unwrap();
+        assert!(server.join().unwrap().starts_with("POST /me/player/queue?uri=spotify%3Atrack%3A6rqhFgbbKwnb9MLmUQDhG6&device_id=device%2B1 "));
+    }
+
+    #[test]
+    fn repeat_targets_the_confirmed_device() {
+        for mode in [Repeat::Context, Repeat::Track, Repeat::Off] {
+            let (mut api, server) = mock("204 No Content", "", "");
+            api.set_repeat("device+1", mode).unwrap();
+            assert!(server.join().unwrap().starts_with(&format!(
+                "PUT /me/player/repeat?state={}&device_id=device%2B1 ",
+                mode.as_str()
+            )));
         }
     }
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.6
+
+- Click **Repeat** to cycle through repeat all, repeat one and off. A green dot marks active repeat and a **1** marks repeat one. The queue button is now beside the volume control.
+- With catalogue access, click **Shuffle** twice to enable **Smart Shuffle**. A star appears on the button. Click again to turn shuffle off.
+- SpotifyRS uses its own suggestion logic. It searches for another song by the current artist and adds it to the device queue. After adding a song it waits three track changes before suggesting another. Turning it off leaves queued songs in place.
+
+### Downloads
+
+- **Windows x64.** Extract `SpotifyRS-Windows-x64.zip` and open `spotifyrs.exe`.
+- **Linux x86_64.** Make `SpotifyRS-Linux-x86_64.AppImage` executable and launch it.
+- **Checksums.** Verify either download with `SHA256SUMS.txt`.
+
 ## v0.1.5
 
 - Browse playlists in the left sidebar, search from any page and see upcoming tracks alongside the current cover on wider screens.

@@ -25,6 +25,10 @@ Choose **Try the demo** on **Home**. Pick a playlist in **Your Library**, browse
 
 When Shuffle is on, the arrows turn green and a green dot appears below them.
 
+With catalogue access, click Shuffle once for regular shuffle, twice for **Smart Shuffle** (a star), and a third time to turn it off. This local SpotifyRS mode searches the catalogue for another track by the current artist and adds it to the device queue. After a successful addition it waits for three track changes before suggesting another, skipping recent tracks and those visible in the queue. Turning it off leaves already queued songs in place. The demo spaces out tracks by the same artist using its six sample songs.
+
+Use **Repeat** to the right of **Next** to cycle through repeat all, repeat one and off. A green dot means repeat is on. The **1** inside the arrows means the current track will repeat. The queue button sits next to the volume slider.
+
 To change the language, open **Settings → App language**. SpotifyRS remembers your choice and shows the installed version under **Settings → About SpotifyRS**.
 
 The demo is silent and works without a Spotify account. To hear music, choose where you want it to play.

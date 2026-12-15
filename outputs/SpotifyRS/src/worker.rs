@@ -2,7 +2,7 @@ use crate::{
     api::{self, ApiError, SpotifyApi},
     auth,
     library::{self, Library},
-    model::{self, Device, Item, Playback, DEMO_TRACKS},
+    model::{self, Device, Item, Playback, Repeat, DEMO_TRACKS},
 };
 use rand::seq::SliceRandom;
 use std::{
@@ -44,7 +44,9 @@ pub enum Command {
     Toggle,
     Next,
     Previous,
+    CycleRepeat,
     SetShuffle(bool),
+    SmartShuffle,
     SetVolume(u8),
     Seek {
         uri: String,
@@ -57,6 +59,7 @@ pub enum Command {
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub smart: Option<SmartShuffle>,
     pub soloist: bool,
     pub connected: bool,
     pub demo: bool,
@@ -75,6 +78,111 @@ pub struct Snapshot {
     pub devices: Vec<Device>,
 }
 
+#[derive(Clone, Default)]
+pub struct SmartShuffle {
+    device: String,
+    last: String,
+    skip: u8,
+    recent: std::collections::VecDeque<String>,
+}
+
+impl SmartShuffle {
+    fn remember(&mut self, uri: &str) {
+        self.recent.push_back(uri.to_owned());
+        if self.recent.len() > 40 {
+            self.recent.pop_front();
+        }
+    }
+
+    fn due(&mut self, uri: &str) -> bool {
+        if self.last == uri {
+            return false;
+        }
+        self.last = uri.to_owned();
+        self.remember(uri);
+        if self.skip > 0 {
+            self.skip -= 1;
+            return false;
+        }
+        true
+    }
+
+    fn choose(&self, item: &Item, queue: &[Item], mut tracks: Vec<Item>) -> Option<String> {
+        tracks.retain(|t| {
+            t.name != item.name
+                && !self.recent.contains(&t.uri)
+                && !queue.iter().any(|q| q.uri == t.uri)
+        });
+        tracks.shuffle(&mut rand::thread_rng());
+        tracks.pop().map(|t| t.uri)
+    }
+
+    fn extend_queue(
+        &mut self,
+        item: &Item,
+        queue: &[Item],
+        catalog: Option<&mut SpotifyApi>,
+        mut player: Option<&mut SpotifyApi>,
+        soloist: Option<std::net::SocketAddr>,
+        cancelled: &AtomicBool,
+    ) -> Result<bool, String> {
+        let Some(artist) = item.artists.first().filter(|a| !a.name.trim().is_empty()) else {
+            return Ok(false);
+        };
+        if !self.due(&item.uri) {
+            return Ok(false);
+        }
+        let search = catalog
+            .or(player.as_deref_mut())
+            .ok_or("Autoriza o catálogo em Ligações para pesquisar por nome.")?;
+        let query = format!("artist:\"{}\"", artist.name.replace('"', ""));
+        let tracks = search.search_tracks(&query).map_err(|e| e.to_string())?;
+        let Some(uri) = self.choose(item, queue, tracks) else {
+            return Ok(false);
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        if let Some(addr) = soloist {
+            crate::soloist::enqueue(addr, &uri)?;
+        } else {
+            player
+                .ok_or("Nenhum dispositivo ativo")?
+                .enqueue(&self.device, &uri)
+                .map_err(|e| e.to_string())?;
+        }
+        self.remember(&uri);
+        self.skip = 2;
+        Ok(true)
+    }
+}
+
+fn read_queue(
+    soloist: Option<std::net::SocketAddr>,
+    api: Option<&mut SpotifyApi>,
+) -> Result<Vec<Item>, String> {
+    if let Some(address) = soloist {
+        crate::soloist::queue(address)
+    } else {
+        api.ok_or("Liga um dispositivo para veres a fila.")?
+            .queue()
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl Snapshot {
+    fn sync_smart(&mut self) {
+        if self.playback.shuffle_state != Some(true)
+            || !self.playback.can_shuffle()
+            || self.smart.as_ref().is_some_and(|s| {
+                self.playback.device.as_ref().and_then(|d| d.id.as_ref()) != Some(&s.device)
+            })
+        {
+            self.smart = None;
+        }
+    }
+}
+
 struct DemoQueue {
     order: [usize; DEMO_TRACKS.len()],
     cursor: usize,
@@ -87,6 +195,21 @@ impl DemoQueue {
             order[1..].shuffle(&mut rand::thread_rng());
         }
         Self { order, cursor: 0 }
+    }
+
+    fn smart(current: usize) -> Self {
+        let mut queue = Self::new(current, true);
+        // Keep a second song by the same artist, with other artists in between.
+        for i in 1..queue.order.len() {
+            if let Some(j) = (i..queue.order.len()).find(|&j| {
+                !queue.order[i.saturating_sub(2)..i]
+                    .iter()
+                    .any(|&k| DEMO_TRACKS[k].1 == DEMO_TRACKS[queue.order[j]].1)
+            }) {
+                queue.order.swap(i, j);
+            }
+        }
+        queue
     }
 
     fn current(&self) -> usize {
@@ -261,6 +384,9 @@ pub fn run(
                 state.results = Arc::default();
                 state.search_note.clear();
             }
+            if !state.demo {
+                state.smart = None;
+            }
             state.catalog_ready = false;
             state.busy = false;
             state.status = if catalog_deleted && web_deleted && library_deleted {
@@ -298,7 +424,13 @@ pub fn run(
                     .as_ref()
                     .is_some_and(|item| state.playback.progress_ms == Some(item.duration_ms))
             {
-                demo_queue.step(true);
+                match state.playback.repeat_state {
+                    Repeat::Track => {}
+                    Repeat::Off if demo_queue.cursor + 1 == demo_queue.order.len() => {
+                        state.playback.is_playing = false;
+                    }
+                    _ => demo_queue.step(true),
+                }
                 state.playback.item = Some(model::demo_track(demo_queue.current()));
                 state.playback.progress_ms = Some(0);
                 state.queue = demo_queue.upcoming().collect();
@@ -493,17 +625,58 @@ pub fn run(
                 emit(state.clone());
                 continue;
             }
-            Command::LoadQueue => {
-                let result = if state.demo {
-                    Ok(demo_queue.upcoming().collect())
-                } else if let Some(address) = soloist {
-                    crate::soloist::queue(address)
-                } else if let Some(api) = api.as_mut().filter(|_| state.connected && !state.soloist)
+            Command::SmartShuffle => {
+                if state.fresh
+                    && state.playback.shuffle_state == Some(true)
+                    && state.playback.can_shuffle()
+                    && (state.demo || state.catalog_ready)
                 {
-                    api.queue().map_err(|error| error.to_string())
+                    if let Some(device) = state.playback.device.as_ref().and_then(|d| d.id.clone())
+                    {
+                        state.smart = Some(SmartShuffle {
+                            device,
+                            ..Default::default()
+                        });
+                        if state.demo {
+                            demo_queue = DemoQueue::smart(demo_queue.current());
+                            state.queue = demo_queue.upcoming().collect();
+                        }
+                    }
+                }
+                state.busy = false;
+                emit(state.clone());
+                continue;
+            }
+            Command::LoadQueue => {
+                let mut result = if state.demo {
+                    Ok(demo_queue.upcoming().collect())
                 } else {
-                    Err("Liga um dispositivo para veres a fila.".into())
+                    read_queue(
+                        soloist,
+                        api.as_mut().filter(|_| state.connected && !state.soloist),
+                    )
                 };
+                if let (Ok(items), Some(smart), Some(item)) = (
+                    &result,
+                    state.smart.as_mut().filter(|_| !state.demo && state.fresh),
+                    state.playback.item.as_ref(),
+                ) {
+                    match smart.extend_queue(
+                        item,
+                        items,
+                        catalog.as_mut().or(library_api.as_mut()),
+                        api.as_mut(),
+                        soloist,
+                        &cancelled,
+                    ) {
+                        Ok(true) => result = read_queue(soloist, api.as_mut()),
+                        Ok(false) => {}
+                        Err(error) => {
+                            state.status = error;
+                            state.smart = None;
+                        }
+                    }
+                }
                 state.queue = Arc::default();
                 state.queue_note = match result {
                     Ok(items) if items.is_empty() => "A fila está vazia.".into(),
@@ -625,6 +798,11 @@ pub fn run(
                     .or_else(|| seek.map(|(_, ms)| crate::soloist::seek(addr, ms)))
                     .or_else(|| action.map(|name| crate::soloist::request(addr, name)))
                     .or_else(|| match command {
+                        Command::CycleRepeat if state.fresh => {
+                            state.playback.next_repeat().map(|next| {
+                                crate::soloist::set_repeat(addr, state.playback.repeat_state, next)
+                            })
+                        }
                         Command::SetShuffle(enabled)
                             if state.fresh && state.playback.can_shuffle() =>
                         {
@@ -700,6 +878,7 @@ pub fn run(
                         }
                     }
                 }
+                state.sync_smart();
                 if let Some(note) = launch_note {
                     state.status.push(' ');
                     state.status.push_str(&note);
@@ -825,6 +1004,11 @@ pub fn run(
                         state.playback.progress_ms = Some(0);
                     }
                 }
+                Command::CycleRepeat => {
+                    if let Some(next) = state.playback.next_repeat() {
+                        state.playback.repeat_state = next;
+                    }
+                }
                 Command::SetShuffle(enabled) => {
                     if state.playback.shuffle_state != Some(enabled) {
                         demo_queue = DemoQueue::new(demo_queue.current(), enabled);
@@ -878,6 +1062,16 @@ pub fn run(
             Command::Seek { .. } => {
                 if let (Some(api), Some((device_id, ms))) = (api.as_mut(), seek) {
                     result = api.seek(device_id, ms);
+                    confirm_change = true;
+                }
+            }
+            Command::CycleRepeat if state.fresh => {
+                if let (Some(api), Some(id), Some(next)) = (
+                    api.as_mut(),
+                    state.playback.device.as_ref().and_then(|d| d.id.as_deref()),
+                    state.playback.next_repeat(),
+                ) {
+                    result = api.set_repeat(id, next);
                     confirm_change = true;
                 }
             }
@@ -955,6 +1149,7 @@ pub fn run(
         } else {
             failures = 0;
         }
+        state.sync_smart();
         if save_failed {
             state
                 .status
@@ -989,7 +1184,7 @@ mod tests {
     use tungstenite::Message;
 
     #[test]
-    fn soloist_shuffle_follows_confirmed_playback_state() {
+    fn soloist_shuffle_and_repeat_follow_confirmed_playback_state() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = std::thread::spawn(move || {
@@ -1004,19 +1199,33 @@ mod tests {
                     .send(Message::Text(reply.to_string().into()))
                     .unwrap();
             };
-            let report_state = |enabled: bool| {
+            let report_state = |enabled: bool, repeat: &str| {
                 exchange(
                     json!({"type":"command", "command":"get_state"}),
-                    json!({"type":"playback_state", "is_active":true, "options":{"shuffle":enabled}}),
+                    json!({"type":"playback_state", "is_active":true, "options":{"shuffle":enabled,"repeat":repeat}}),
                 );
             };
-            report_state(false);
+            report_state(false, "off");
             for enabled in [true, false] {
                 exchange(
                     json!({"type":"command", "command":"set_shuffle", "enabled":enabled}),
                     json!({"type":"command_result", "command":"set_shuffle"}),
                 );
-                report_state(enabled);
+                report_state(enabled, "off");
+            }
+            for (name, enabled, mode) in [
+                ("set_repeat_context", true, Some("context")),
+                ("set_repeat_context", false, None),
+                ("set_repeat_track", true, Some("track")),
+                ("set_repeat_track", false, Some("off")),
+            ] {
+                exchange(
+                    json!({"type":"command","command":name,"enabled":enabled}),
+                    json!({"type":"command_result","command":name}),
+                );
+                if let Some(mode) = mode {
+                    report_state(false, mode);
+                }
             }
         });
         let (tx, rx) = mpsc::sync_channel(4);
@@ -1041,6 +1250,11 @@ mod tests {
             let confirmed = snapshot();
             assert!(!confirmed.busy);
             assert_eq!(confirmed.playback.shuffle_state, Some(enabled));
+        }
+        for mode in [Repeat::Context, Repeat::Track, Repeat::Off] {
+            tx.send(Command::CycleRepeat).unwrap();
+            assert!(snapshot().busy);
+            assert_eq!(snapshot().playback.repeat_state, mode);
         }
         tx.send(Command::Stop).unwrap();
         worker.join().unwrap();
@@ -1173,6 +1387,63 @@ mod tests {
         let next = snapshot();
         assert_eq!(next.playback.item.unwrap().uri, initial.queue[0].uri);
         assert_eq!(next.queue[0].uri, initial.queue[1].uri);
+        tx.send(Command::Stop).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn smart_shuffle_filters_duplicates_and_spaces_suggestions() {
+        let mut smart = SmartShuffle::default();
+        assert!(smart.due("demo:0"));
+        assert!(!smart.due("demo:0"));
+        smart.remember("demo:1");
+        smart.skip = 2;
+        assert!(!smart.due("demo:1"));
+        assert!(!smart.due("demo:1"));
+        assert!(!smart.due("demo:2"));
+        assert!(smart.due("demo:3"));
+        let tracks = (0..6).map(model::demo_track).collect();
+        assert_eq!(
+            smart
+                .choose(&model::demo_track(3), &[model::demo_track(4)], tracks)
+                .as_deref(),
+            Some("demo:5")
+        );
+    }
+
+    #[test]
+    fn demo_repeat_at_end_of_queue() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (events, updates) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run(rx, Arc::new(AtomicBool::new(false)), |state| {
+                events.send(state).unwrap();
+            });
+        });
+        let snapshot = || updates.recv_timeout(Duration::from_secs(3)).unwrap();
+        tx.send(Command::Demo).unwrap();
+        let last = snapshot().queue.last().unwrap().uri.clone();
+        for mode in [Repeat::Context, Repeat::Track, Repeat::Off] {
+            tx.send(Command::CycleRepeat).unwrap();
+            assert_eq!(snapshot().playback.repeat_state, mode);
+            tx.send(Command::PlayTrack(last.clone())).unwrap();
+            assert!(snapshot().playback.is_playing);
+            tx.send(Command::Seek {
+                uri: last.clone(),
+                device_id: "demo".into(),
+                position_ms: u64::MAX,
+            })
+            .unwrap();
+            snapshot();
+            let after = snapshot().playback;
+            let expected = if mode == Repeat::Context {
+                "demo:0"
+            } else {
+                &last
+            };
+            assert_eq!(after.item.unwrap().uri, expected);
+            assert_eq!(after.is_playing, mode != Repeat::Off);
+        }
         tx.send(Command::Stop).unwrap();
         worker.join().unwrap();
     }
