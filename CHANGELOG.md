@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.5
+
+- Browse playlists in the left sidebar, search from any page and see upcoming tracks alongside the current cover on wider screens.
+- Explore featured playlists and track artwork on Home. Open a playlist to see its cover and start playback.
+- When Shuffle is active, the arrows turn green and a green dot appears below them.
+- Find Soloist and Spotify Connect in separate tabs under **Connections**.
+
+### Downloads
+
+- **Windows x64.** Extract `SpotifyRS-Windows-x64.zip` and open `spotifyrs.exe`.
+- **Linux x86_64.** Make `SpotifyRS-Linux-x86_64.AppImage` executable and launch it.
+- **Checksums.** Verify either download with `SHA256SUMS.txt`.
+
 ## v0.1.4
 
 - Fix the Shuffle button in Soloist mode. The player now sends the shuffle command and shows the state reported by Soloist.

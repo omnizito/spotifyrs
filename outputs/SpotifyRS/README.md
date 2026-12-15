@@ -4,7 +4,7 @@ Companion desktop experimental em **Rust + Slint**. A interface abre em inglês 
 
 ## Experimentar
 
-Abre o SpotifyRS e escolhe **Experimentar demonstração**. Podes abrir três playlists de exemplo, pesquisar seis faixas fictícias, consultar a fila e testar os controlos. Este modo é silencioso e funciona sem credenciais.
+Abre o SpotifyRS e escolhe **Experimentar demo** no ecrã inicial. Podes abrir três playlists de exemplo, pesquisar seis faixas fictícias, consultar a fila e testar os controlos. Este modo é silencioso e funciona sem credenciais. Quando a reprodução aleatória está ativa, as setas ficam verdes e aparece um ponto verde por baixo delas.
 
 Para ouvir música neste computador, liga o Soloist e escolhe uma faixa da fila, cola um link ou pesquisa pelo nome depois de autorizar o catálogo. O [guia do Soloist](SOLOIST.md) explica a configuração.
 
@@ -13,7 +13,7 @@ Para ouvir música neste computador, liga o Soloist e escolhe uma faixa da fila,
 1. Abre o [Spotify for Developers](https://developer.spotify.com/dashboard) e cria uma aplicação, se essa opção estiver disponível na tua conta. Escolhe um nome público que cumpra as regras de marca, por exemplo um nome próprio independente de «Spotify» ou «Spot».
 2. Seleciona **Web API** e regista exatamente este Redirect URI: `http://127.0.0.1:8888/callback`. Usa o endereço IP, não `localhost`.
 3. Adiciona a tua conta à lista de utilizadores autorizados da aplicação, se necessário. O proprietário precisa de Premium; o modo de desenvolvimento permite até cinco utilizadores autorizados nas novas aplicações.
-4. Copia o **Client ID** e cola-o em **Ligações**. Escolhe **Autorizar biblioteca** para veres as tuas playlists, faixas guardadas e pesquisa. **Ligar via Web API** permite controlar outro dispositivo Spotify.
+4. Copia o **Client ID** e cola-o em **Ligações → Biblioteca e Spotify Connect**. Escolhe **Autorizar biblioteca** para veres as tuas playlists, faixas guardadas e pesquisa. **Ligar via Web API** permite controlar outro dispositivo Spotify.
 5. Autoriza no navegador oficial. A palavra-passe nunca é pedida pelo protótipo. Podes cancelar na janela; o pedido expira após três minutos.
 6. No modo Web API, inicia uma faixa num computador, telemóvel ou coluna compatível e escolhe **Atualizar estado** em **Ligações**.
 7. Usa os controlos ou escolhe um dispositivo e carrega em **Usar dispositivo**. A transferência não solicita o início da reprodução; podes carregar em Reproduzir depois.
@@ -103,5 +103,5 @@ A rede é executada fora da thread da interface. A fila admite quatro comandos; 
 - [Política de desenvolvimento e marca](https://developer.spotify.com/policy)
 - [Slint: funcionalidades de compilação](https://docs.slint.dev/latest/docs/rust/slint/docs/cargo_features/)
 
-Slint é usado sob a alternativa [Royalty-free 2.0](https://slint.dev/terms-and-conditions), com a atribuição oficial em **Ajuda > Sobre** e a licença na pasta `licenses`. O inventário de dependências e avisos está em `THIRD_PARTY_NOTICES.md`. Rever o conjunto antes de eventual distribuição pública; esta entrega é um protótipo local sem publicação.
+Slint é usado sob a alternativa [Royalty-free 2.0](https://slint.dev/terms-and-conditions), com a atribuição oficial em **Definições → Sobre o SpotifyRS** e a licença na pasta `licenses`. O inventário de dependências e avisos está em `THIRD_PARTY_NOTICES.md`. Rever o conjunto antes de eventual distribuição pública; esta entrega é um protótipo local sem publicação.
 

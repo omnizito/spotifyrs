@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox, CheckBox, Palette, AboutSlint, ListView, ScrollView, Slider } from "std-widgets.slint";
+import { LineEdit, ComboBox, CheckBox, Palette, AboutSlint, ListView, ScrollView } from "std-widgets.slint";
 
 export struct TrackRow {
     art: image,
@@ -26,6 +26,17 @@ global Language {
     }
 }
 
+global Theme {
+    out property <color> accent: #36e580;
+    out property <color> text: #f5f7f6;
+    out property <color> secondary: #acb5b2;
+    out property <color> muted: #939e9a;
+    out property <color> line: #292e2d;
+    out property <color> panel: #1b201f;
+    out property <color> hover: #272e2c;
+    out property <color> selected: #193329;
+}
+
 global Artwork {
     pure public function cover(tone: int) -> image {
         return tone == 0 ? @image-url("assets/noite.jpg") :
@@ -36,11 +47,14 @@ global Artwork {
 component Action inherits FocusScope {
     in property <string> label;
     in property <string> symbol;
+    in property <image> cover;
+    in property <bool> centered;
     in property <bool> selected;
     in property <bool> primary;
     in property <bool> flat;
     callback clicked();
-    height: 36px;
+    height: root.flat ? 42px : 36px;
+    preferred-width: caption.preferred-width + 30px + (root.symbol != "" ? 30px : 0px);
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -53,24 +67,37 @@ component Action inherits FocusScope {
         return reject;
     }
     Rectangle {
-        border-radius: root.primary ? 18px : 7px;
+        border-radius: root.flat ? 9px : self.height / 2;
         border-width: root.has-focus ? 2px : 0px;
-        border-color: #ffe3c9;
-        background: root.primary ? (hit.has-hover ? #ffd8af : #f6bb87) :
-            root.selected ? #3c3027 : hit.has-hover ? #302c2b : root.flat ? transparent : #302d2b;
+        border-color: Theme.accent;
+        background: !root.enabled ? (root.flat ? transparent : #272c2a) :
+            root.primary ? (hit.has-hover ? #8bf8b9 : Theme.accent) :
+            root.selected ? Theme.selected : hit.has-hover ? #303734 : root.flat ? transparent : #282e2c;
+        animate background { duration: 110ms; }
         HorizontalLayout {
-            spacing: 10px; padding-left: 13px; padding-right: 13px;
+            spacing: 12px; padding-left: 12px; padding-right: 12px;
             if root.symbol != "": VerticalLayout {
                 width: 20px; alignment: center;
                 Path {
-                    height: 18px; width: 18px; viewbox-width: 24; viewbox-height: 24;
+                    height: 20px; width: 20px; viewbox-width: 24; viewbox-height: 24;
                     commands: root.symbol; fill: transparent; stroke-width: 1.8px;
-                    stroke: root.selected ? #ffc99e : #d9cec4;
+                    stroke: root.primary ? #0b1c12 : root.selected ? Theme.accent : #c7d0cd;
                 }
             }
-            Text {
-                text: root.label; font-size: 13px; font-weight: root.primary || root.selected ? 700 : 550;
-                color: !root.enabled ? #958d88 : root.primary ? #241911 : root.selected ? #ffd2b0 : #efebe6;
+            if root.cover.width > 0: VerticalLayout {
+                width: 42px; alignment: center;
+                Rectangle {
+                    height: 42px; clip: true; border-radius: 5px;
+                    Image { source: root.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+                }
+            }
+            caption := Text {
+                text: root.label; font-size: root.cover.width > 0 ? 13px : 14px; font-weight: root.primary || root.selected ? 700 : 550;
+                color: !root.enabled ? Theme.muted : root.primary ? #08190e : root.selected ? Theme.accent :
+                    root.flat && !hit.has-hover ? #cbd1ce : Theme.text;
+                horizontal-alignment: root.centered ? center : left;
+                wrap: root.cover.width > 0 ? word-wrap : no-wrap;
+                max-height: 40px;
                 vertical-alignment: center; overflow: elide;
             }
         }
@@ -78,68 +105,101 @@ component Action inherits FocusScope {
     hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-component PlaylistCard inherits Rectangle {
-    in property <PlaylistRow> playlist;
-    in property <bool> enabled;
-    in property <bool> demo;
-    callback open();
-    callback source-link();
+component Button inherits Action {
+    in property <string> text;
+    label: root.text;
+    centered: true;
+    min-width: 32px;
+}
 
-    min-width: 80px; preferred-width: 80px;
-    horizontal-stretch: 1;
-    vertical-stretch: 0;
-    border-radius: 8px;
-    background: target.has-focus || hit.has-hover ? #39322e : #24211f;
-    border-width: target.has-focus ? 2px : 0px; border-color: #f6bb87;
-    VerticalLayout {
-        padding: 6px; spacing: 4px;
-        target := FocusScope {
-            vertical-stretch: 1;
-            enabled: root.enabled;
-            accessible-role: button;
-            accessible-label: root.playlist.title;
-            accessible-enabled: root.enabled;
-            accessible-action-default => { if root.enabled { root.open(); } }
-            key-pressed(event) => {
-                if root.enabled && (event.text == Key.Space || event.text == Key.Return) {
-                    if !event.repeat { root.open(); }
-                    return accept;
-                }
-                return reject;
+component SearchBox inherits Rectangle {
+    in-out property <string> query;
+    in property <string> hint;
+    in property <bool> enabled;
+    callback search();
+    callback clear();
+    height: 42px;
+    border-radius: 21px;
+    background: input.has-focus ? #292f2d : #ffffff10;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : #ffffff16;
+    forward-focus: input;
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 5px; spacing: 10px;
+        VerticalLayout {
+            width: 19px; alignment: center;
+            Path {
+                height: 19px; width: 19px; viewbox-width: 24; viewbox-height: 24;
+                commands: "M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 M16 16 L22 22";
+                stroke: #cbd4d0; stroke-width: 2px;
             }
-            VerticalLayout {
-                spacing: 8px;
-                Rectangle {
-                    vertical-stretch: 1; clip: true;
-                    border-radius: 6px;
-                    background: root.playlist.art.width > 0 ? #151715 :
-                        root.playlist.tone == 0 ? @linear-gradient(140deg, #3e225d, #a95779) :
-                        root.playlist.tone == 1 ? @linear-gradient(140deg, #154837, #68a979) :
-                        root.playlist.tone == 2 ? @linear-gradient(140deg, #22335c, #577aac) :
-                        @linear-gradient(140deg, #5a3022, #bc8255);
-                    if root.playlist.art.width > 0: Image {
-                        source: root.playlist.art;
-                        image-fit: contain;
-                    }
-                    if root.playlist.art.width == 0 && root.demo: Image { source: Artwork.cover(root.playlist.tone); image-fit: cover; }
-                    if root.playlist.art.width == 0 && !root.demo: Text {
-                        text: "♫"; color: #f6f4f3; font-size: 44px;
-                        horizontal-alignment: center; vertical-alignment: center;
-                    }
-                }
-                Text {
-                    height: 22px; text: root.playlist.title; color: #f5f6f5; font-size: 14px;
-                    font-weight: 700; overflow: elide; vertical-alignment: center;
-                }
-            }
-            hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.open(); } }
         }
-        if !root.demo: Button {
-            text: Language.text("No Spotify", "On Spotify");
-            accessible-label: Language.text("Abrir ", "Open ") + root.playlist.title + Language.text(" no Spotify", " on Spotify");
-            clicked => { root.source-link(); }
+        Rectangle {
+            horizontal-stretch: 1; clip: true;
+            if root.query == "": Text {
+                x: 0; width: 100%; text: root.hint; color: Theme.secondary; vertical-alignment: center; overflow: elide;
+            }
+            input := TextInput {
+                width: 100%; height: 100%; text <=> root.query; single-line: true; vertical-alignment: center;
+                color: Theme.text; selection-background-color: Theme.accent; selection-foreground-color: #111;
+                accessible-label: root.hint;
+                accepted => { if root.enabled { root.search(); } }
+            }
+        }
+        if root.query != "": VerticalLayout {
+            alignment: center;
+            Button {
+                width: 32px; height: 32px; text: "×";
+                accessible-label: Language.text("Limpar pesquisa", "Clear search");
+                clicked => { root.query = ""; root.clear(); input.focus(); }
+            }
+        }
+        if root.query != "": VerticalLayout {
+            alignment: center;
+            Button {
+                text: Language.text("Pesquisar", "Search"); height: 32px;
+                enabled: root.enabled; primary: true; clicked => { root.search(); }
+            }
         }
     }
+}
+
+component CoverTile inherits FocusScope {
+    in property <TrackRow> song;
+    in property <bool> current;
+    callback play();
+    accessible-role: button;
+    accessible-label: song.title + " · " + song.artist;
+    accessible-action-default => { if root.enabled { root.play(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Return || event.text == Key.Space) {
+            if !event.repeat { root.play(); }
+            return accept;
+        }
+        return reject;
+    }
+    VerticalLayout {
+        spacing: 5px;
+        Rectangle {
+            border-radius: 8px; clip: true; background: Theme.hover;
+            vertical-stretch: 1;
+            if root.song.art.width > 0 || root.song.demo-tone >= 0: Image {
+                width: 100%; height: 100%; image-fit: cover;
+                source: root.song.art.width > 0 ? root.song.art : Artwork.cover(root.song.demo-tone);
+            }
+            if root.song.art.width == 0 && root.song.demo-tone < 0: Text {
+                text: "♫"; color: Theme.muted; font-size: 30px; horizontal-alignment: center; vertical-alignment: center;
+            }
+            if root.enabled && (touch.has-hover || root.has-focus): Rectangle {
+                width: 40px; height: 40px; border-radius: 20px; background: Theme.accent;
+                x: parent.width - 48px; y: parent.height - 48px;
+                Image { source: @image-url("assets/play.svg"); width: 20px; height: 20px; colorize: #090909; }
+            }
+        }
+        Text { text: root.song.title; font-weight: 700; color: root.current ? Theme.accent : Theme.text; overflow: elide; }
+        Text { text: root.song.artist; color: Theme.secondary; font-size: 13px; overflow: elide; }
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.play(); } }
 }
 
 component PlaybackButton inherits FocusScope {
@@ -149,7 +209,7 @@ component PlaybackButton inherits FocusScope {
     in property <bool> active;
     callback clicked();
 
-    width: root.prominent ? 40px : 36px;
+    width: root.prominent ? 42px : 38px;
     height: root.width;
     accessible-role: button;
     accessible-enabled: root.enabled;
@@ -166,23 +226,23 @@ component PlaybackButton inherits FocusScope {
     Rectangle {
         border-radius: self.width / 2;
         border-width: root.has-focus && root.enabled ? 2px : 0px;
-        border-color: #f6bb87;
+        border-color: Theme.accent;
         background: root.prominent
-            ? (!root.enabled ? #454d5a : hit.pressed ? #cbd1db : hit.has-hover ? #ffffff : #f6bb87)
-            : root.enabled && hit.has-hover ? #2b303a : transparent;
+            ? (!root.enabled ? #454e49 : hit.pressed ? #cbd1db : hit.has-hover ? #ffffff : Theme.accent)
+            : root.enabled && hit.has-hover ? Theme.hover : transparent;
 
         if root.active: Rectangle {
-            width: 4px; height: 4px; y: parent.height - 3px;
-            x: (parent.width - self.width) / 2; border-radius: 2px; background: #f6bb87;
+            width: 6px; height: 6px; y: parent.height - 7px;
+            x: (parent.width - self.width) / 2; border-radius: 3px; background: Theme.accent;
         }
 
         Image {
-            width: root.prominent ? 21px : 20px;
+            width: root.prominent ? 22px : 20px;
             height: self.width;
             source: root.glyph;
             colorize: root.prominent
-                ? (root.enabled ? #141820 : #262b35)
-                : !root.enabled ? #697382 : root.active ? #f6bb87 : hit.has-hover ? #f1f3f7 : #b0bac9;
+                ? (root.enabled ? #0c0f0e : #161b19)
+                : root.active ? Theme.accent : !root.enabled ? #647069 : hit.has-hover ? #f1f3f7 : Theme.secondary;
         }
     }
     hit := TouchArea {
@@ -192,52 +252,56 @@ component PlaybackButton inherits FocusScope {
     }
 }
 
-component SeekBar inherits FocusScope {
-    in property <int> elapsed;
-    in property <int> duration;
+component PlayerSlider inherits FocusScope {
+    in property <int> value;
+    in property <int> step-size;
+    in property <int> scale-factor: 1;
+    in property <string> label;
+    private property <int> displayed-value: root.dragging ? root.pointed-value : root.value;
+    in property <int> maximum;
     in property <string> uri;
     in property <string> device;
     private property <string> drag-uri;
     private property <string> drag-device;
     private property <bool> dragging;
-    private property <int> pointed-ms: round(clamp((touch.mouse-x - 5px) / max(1px, root.width - 10px), 0, 1) * root.duration);
-    private property <float> fraction: root.duration > 0 ? clamp((root.dragging ? root.pointed-ms : root.elapsed) / root.duration, 0, 1) : 0;
-    pure callback format-position(int) -> string;
-    callback seek(int);
+    private property <int> pointed-value: round(clamp((touch.mouse-x - 5px) / max(1px, root.width - 10px), 0, 1) * root.maximum);
+    private property <float> fraction: root.maximum > 0 ? clamp(root.displayed-value / root.maximum, 0, 1) : 0;
+    pure callback format-value(int) -> string;
+    callback commit(int);
     height: 22px; horizontal-stretch: 1;
     accessible-role: slider;
-    accessible-label: Language.text("Posição na faixa", "Track position");
+    accessible-label: root.label;
     accessible-enabled: root.enabled;
-    accessible-value: root.elapsed / 1000;
+    accessible-value: root.value / root.scale-factor;
     accessible-value-minimum: 0;
-    accessible-value-maximum: root.duration / 1000;
-    accessible-value-step: 5;
-    accessible-action-set-value(v) => { if root.enabled && v.is-float() { root.seek(round(v.to-float() * 1000)); } }
-    accessible-action-increment => { if root.enabled { root.seek(root.elapsed + 5000); } }
-    accessible-action-decrement => { if root.enabled { root.seek(root.elapsed - 5000); } }
+    accessible-value-maximum: root.maximum / root.scale-factor;
+    accessible-value-step: root.step-size / root.scale-factor;
+    accessible-action-set-value(v) => { if root.enabled && v.is-float() { root.commit(round(v.to-float() * root.scale-factor)); } }
+    accessible-action-increment => { if root.enabled { root.commit(root.value + root.step-size); } }
+    accessible-action-decrement => { if root.enabled { root.commit(root.value - root.step-size); } }
     changed enabled => { if !root.enabled { root.dragging = false; } }
     key-pressed(e) => {
         if !root.enabled { return reject; }
-        if e.text == Key.RightArrow { root.seek(root.elapsed + 5000); return accept; }
-        if e.text == Key.LeftArrow { root.seek(root.elapsed - 5000); return accept; }
-        if e.text == Key.Home { root.seek(0); return accept; }
-        if e.text == Key.End { root.seek(root.duration - 1); return accept; }
+        if e.text == Key.RightArrow || e.text == Key.UpArrow { root.commit(root.value + root.step-size); return accept; }
+        if e.text == Key.LeftArrow || e.text == Key.DownArrow { root.commit(root.value - root.step-size); return accept; }
+        if e.text == Key.Home { root.commit(0); return accept; }
+        if e.text == Key.End { root.commit(root.maximum); return accept; }
         return reject;
     }
     rail := Rectangle {
         x: 5px; width: parent.width - 10px; height: 4px;
-        background: #544a43; border-radius: 2px;
-        Rectangle { x: 0; width: parent.width * root.fraction; height: 100%; border-radius: 2px; background: #f6bb87; }
+        background: #454e49; border-radius: 2px;
+        Rectangle { x: 0; width: parent.width * root.fraction; height: 100%; border-radius: 2px; background: Theme.accent; }
     }
     if root.enabled: Rectangle {
         width: touch.has-hover || root.has-focus ? 12px : 8px; height: self.width;
         x: rail.x + rail.width * root.fraction - self.width / 2;
-        border-radius: self.width / 2; background: #ffe1c4;
+        border-radius: self.width / 2; background: Theme.accent;
     }
     if root.enabled && (touch.has-hover || root.dragging): Rectangle {
-        width: 52px; height: 23px; border-radius: 6px; background: #48372a;
+        width: 52px; height: 23px; border-radius: 6px; background: Theme.hover;
         x: clamp(touch.mouse-x - self.width / 2, 0px, root.width - self.width); y: -19px;
-        Text { text: root.format-position(root.pointed-ms); color: #fff1df; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: root.format-value(root.pointed-value); color: Theme.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
     }
     touch := TouchArea {
         enabled: root.enabled; mouse-cursor: pointer;
@@ -251,7 +315,7 @@ component SeekBar inherits FocusScope {
                 root.dragging = true;
             } else if event.kind == PointerEventKind.up {
                 if root.dragging && root.drag-uri == root.uri && root.drag-device == root.device && root.enabled {
-                    root.seek(root.pointed-ms);
+                    root.commit(root.pointed-value);
                 }
                 root.dragging = false;
             }
@@ -269,10 +333,10 @@ component TrackList inherits ListView {
     callback source-link(string);
 
     for track[index] in root.tracks: Rectangle {
-        height: 53px;
+        height: root.compact ? 56px : 51px;
         width: parent.width;
         border-radius: 7px;
-        background: track.uri == root.current ? #382d25 : hit.has-hover ? #212630 : transparent;
+        background: track.uri == root.current ? Theme.selected : hit.has-hover ? Theme.hover : transparent;
         property <bool> playable: root.ready && (!root.compact || track.uri.starts-with("demo:") || track.uri.starts-with("spotify:track:"));
         hit := TouchArea {
             enabled: parent.playable;
@@ -285,20 +349,20 @@ component TrackList inherits ListView {
             spacing: 12px;
             alignment: stretch;
             if !root.compact: Text {
-                width: 24px; text: track.uri == root.current ? "♪" : index + 1;
-                color: track.uri == root.current ? #f6bb87 : #9ca7b9;
+                width: 22px; text: track.uri == root.current ? "♫" : index + 1; horizontal-alignment: center;
+                color: track.uri == root.current ? Theme.accent : Theme.muted;
                 font-size: 12px; vertical-alignment: center;
             }
             VerticalLayout {
                 width: 38px; alignment: center;
                 Rectangle {
-                    height: 38px; border-radius: 6px; clip: true; background: #302924;
+                    height: 38px; border-radius: 6px; clip: true; background: Theme.hover;
                     if track.art.width > 0 || track.demo-tone >= 0: Image {
                         source: track.art.width > 0 ? track.art : Artwork.cover(track.demo-tone);
-                        image-fit: cover;
+                        width: 100%; height: 100%; image-fit: ImageFit.cover;
                     }
                     if track.art.width == 0 && track.demo-tone < 0: Text {
-                        text: "♪"; color: #c2a58e; horizontal-alignment: center; vertical-alignment: center;
+                        text: "♪"; color: Theme.secondary; horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
             }
@@ -307,14 +371,18 @@ component TrackList inherits ListView {
                 alignment: center;
                 spacing: 2px;
                 Text {
-                    text: track.title; color: track.uri == root.current ? #f6bb87 : #f5f6fa;
+                    text: track.title; color: track.uri == root.current ? Theme.accent : Theme.text;
                     font-weight: 650; overflow: elide;
                 }
-                Text { text: track.artist; color: #a6b0c0; font-size: 12px; overflow: elide; }
+                if root.compact || root.width < 660px: Text { text: track.artist; color: Theme.secondary; font-size: 12px; overflow: elide; }
             }
-            if !root.compact: Text { width: 47px; text: track.length; color: #a6b0c0; font-size: 12px; vertical-alignment: center; }
+            if !root.compact && root.width >= 660px: Text {
+                width: root.width * 0.32;
+                text: track.artist; color: Theme.secondary; overflow: elide; vertical-alignment: center;
+            }
+            if !root.compact: Text { width: 47px; text: track.length; color: Theme.secondary; font-size: 12px; vertical-alignment: center; }
             if root.spotify-links && (!root.compact || track.uri.starts-with("spotify:track:")): VerticalLayout {
-                width: 34px; alignment: center;
+                width: 42px; alignment: center;
                 Button {
                     height: 30px; text: "↗";
                     accessible-label: Language.text("Abrir ", "Open ") + track.title + Language.text(" no Spotify", " on Spotify");
@@ -322,7 +390,7 @@ component TrackList inherits ListView {
                 }
             }
             VerticalLayout {
-                width: 36px;
+                width: 38px;
                 alignment: center;
                 PlaybackButton {
                     glyph: @image-url("assets/play.svg");
@@ -343,10 +411,10 @@ export component AppWindow inherits Window {
     pure callback translate-message(string, int) -> string;
     icon: @image-url("assets/spotifyrs.svg");
     preferred-width: 1230px;
-    preferred-height: 748px;
+    preferred-height: 800px;
     min-width: 820px;
     min-height: 635px;
-    background: #111110;
+    background: #050505;
     default-font-family: "Segoe UI";
     default-font-size: 14px;
 
@@ -413,7 +481,14 @@ export component AppWindow inherits Window {
     in property <bool> can-seek;
     callback seek(string, string, int);
     pure callback format-position(int) -> string;
-    private property <bool> queue-open;
+    private property <bool> queue-open: root.width >= 1180px && (root.demo || root.connected);
+    private property <image> selected-art;
+    private property <int> spotlight;
+    private property <PlaylistRow> highlight: root.home-playlists[max(0, min(root.spotlight, root.home-playlists.length - 1))];
+    private property <[TrackRow]> picks: root.guest || root.demo ? root.demo-songs : root.saved-preview;
+    private property <int> first-pick;
+    private property <int> columns: clamp(floor((content.width - 36px) / 152px), 3, 7);
+    private property <int> start-index: min(root.first-pick, max(0, root.picks.length - root.columns));
     private property <bool> queue-dirty;
     private property <string> queue-context: root.queue-open && (root.demo || root.connected) ?
         (root.demo ? "demo" : root.soloist ? "soloist" : "connect") + "/" + root.volume-device + "/" + root.track-uri + "/" + (root.shuffled ? "1" : "0") : "";
@@ -435,7 +510,7 @@ export component AppWindow inherits Window {
     in property <bool> can-previous;
     in property <int> volume: -1;
     in property <string> volume-device;
-    private property <float> volume-draft: 0;
+    private property <int> volume-draft: 0;
     private property <int> queued-volume: -1;
     private property <bool> volume-pending;
     changed volume => { if !root.volume-pending { root.volume-draft = max(0, root.volume); } }
@@ -460,7 +535,7 @@ export component AppWindow inherits Window {
     in property <string> elapsed: "0:00";
     in property <string> duration: "0:00";
     in property <string> spotify-url: "https://open.spotify.com";
-    in property <string> status: Language.text("Liga o Soloist ou experimenta a demonstração.", "Connect Soloist or try the demo.");
+    in property <string> status;
     in property <string> search-note;
     in property <string> queue-note;
     in property <[TrackRow]> tracks;
@@ -492,6 +567,14 @@ export component AppWindow inherits Window {
     callback open-dashboard();
     callback progress-tick();
 
+    private property <bool> spotify-tab;
+    function connections(spotify: bool) {
+        if !root.authorizing { root.spotify-tab = spotify; }
+        root.page = 2;
+    }
+
+    changed page => { if !root.docked { root.queue-open = false; } }
+
     function show-collection(id: string, title: string) {
         root.selected-collection = id;
         root.selected-title = title;
@@ -511,8 +594,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    function commit-volume(value: float) {
-        root.queued-volume = round(clamp(value, 0, 100));
+    function commit-volume(value: int) {
+        root.queued-volume = clamp(value, 0, 100);
         root.volume-draft = root.queued-volume;
         root.send-queued-volume();
     }
@@ -529,11 +612,24 @@ export component AppWindow inherits Window {
         }
     }
 
-    MenuBar {
-        Menu {
-            title: Language.text("Ajuda", "Help");
-            MenuItem { title: Language.text("Sobre", "About"); activated => { about.show(); } }
+    private property <bool> docked: root.queue-open && root.width >= 1180px;
+
+    function browse(playlist: PlaylistRow) {
+        root.selected-art = root.guest || root.demo ? Artwork.cover(playlist.tone) : playlist.art;
+        if root.guest {
+            root.preview-id = playlist.id;
+            root.preview-title = playlist.title;
+            root.demo-start();
+        } else {
+            root.show-collection(playlist.id, playlist.title);
         }
+    }
+
+    function home() {
+        root.page = 0;
+        root.search-view = false;
+        root.query = "";
+        root.first-pick = 0;
     }
 
     about := PopupWindow {
@@ -542,15 +638,15 @@ export component AppWindow inherits Window {
         width: 400px;
         height: 302px;
         Rectangle {
-            background: #232936; border-radius: 14px; border-width: 1px; border-color: #424d61;
+            background: Theme.panel; border-radius: 14px; border-width: 1px; border-color: Theme.line;
             VerticalLayout {
                 padding: 20px; spacing: 14px;
                 VerticalLayout {
                     spacing: 4px;
-                    Text { text: "SpotifyRS"; color: #f4f6fb; font-size: 20px; font-weight: 700; }
-                    Text { text: Language.text("Versão ", "Version ") + root.app-version; color: #b7bfce; font-size: 13px; }
+                    Text { text: "SpotifyRS"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                    Text { text: Language.text("Versão ", "Version ") + root.app-version; color: Theme.secondary; font-size: 13px; }
                 }
-                Text { text: Language.text("Companion independente para reprodução Spotify.", "Independent companion for Spotify playback."); color: #b7bfce; wrap: word-wrap; }
+                Text { text: Language.text("Companion independente para reprodução Spotify.", "Independent companion for Spotify playback."); color: Theme.secondary; wrap: word-wrap; }
                 AboutSlint { }
                 Button { text: Language.text("Fechar", "Close"); clicked => { about.close(); } }
             }
@@ -564,53 +660,86 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
+        width: 100%; height: 100%;
         HorizontalLayout {
-            vertical-stretch: 1; padding: 10px; spacing: 10px;
+            height: 64px; spacing: 10px; padding-left: 18px; padding-right: 16px;
+            VerticalLayout { alignment: center; Image { width: 34px; height: 34px; source: root.icon; } }
+            Text { text: "SpotifyRS"; font-weight: 800; font-size: 19px; color: white; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center;
+                Action {
+                    label: Language.text("Início", "Home"); height: 42px; width: 104px;
+                    symbol: "M3 11 L12 3 L21 11 M5 10 V21 H10 V15 H14 V21 H19 V10";
+                    selected: root.page == 0 && !root.search-view; clicked => { root.home(); }
+                }
+            }
+            VerticalLayout { alignment: center; SearchBox {
+                query <=> root.query;
+                hint: root.guest ? Language.text("Pesquisar na demonstração", "Search the demo") :
+                    Language.text("Pesquisar faixas ou artistas", "Search tracks or artists");
+                enabled: !root.busy;
+                search => { root.submit-search(); }
+                clear => { if root.page == 0 { root.search-view = false; } }
+                preferred-width: 460px; max-width: 460px; min-width: 270px; horizontal-stretch: 0;
+            } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Action {
+                    label: root.demo ? Language.text("Demo sem áudio", "Silent demo") :
+                        root.connected ? root.translate-message(root.device-name, root.language-index) :
+                        Language.text("Ligar dispositivo", "Connect device");
+                    symbol: "M3 14 V12 A9 9 0 0 1 21 12 V14 M3 13 H7 V21 H5 Q3 21 3 19 Z M21 13 H17 V21 H19 Q21 21 21 19 Z";
+                    selected: root.demo || root.connected;
+                    max-width: 190px; horizontal-stretch: 0;
+                    clicked => { root.connections(root.connected && !root.soloist); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1; padding-left: 8px; padding-right: 8px; spacing: 8px;
             Rectangle {
-                width: 196px;
-                border-radius: 11px; background: #171615;
+                width: 228px;
+                background: #141414; border-radius: 12px;
                 VerticalLayout {
-                    padding: 12px; spacing: 8px;
+                    padding: 10px; spacing: 6px;
                     HorizontalLayout {
-                        height: 62px; spacing: 10px;
-                        VerticalLayout { width: 34px; alignment: center; Image { width: 34px; height: 34px; source: root.icon; } }
+                        height: 48px; spacing: 10px; padding-left: 12px;
                         VerticalLayout {
                             alignment: center;
-                            Text { text: "SpotifyRS"; color: #f5f6fa; font-size: 22px; font-weight: 750; }
+                            Path {
+                                width: 21px; height: 21px; viewbox-width: 24; viewbox-height: 24;
+                                commands: "M3 3 V21 M9 3 V21 M14 4 L21 21"; stroke: white; stroke-width: 2.5px;
+                            }
+                        }
+                        Text { text: Language.text("A tua biblioteca", "Your Library"); font-weight: 750; color: white; font-size: 16px; vertical-alignment: center; }
+                    }
+                    if root.demo || root.library-ready || root.guest: Action {
+                        label: Language.text("Faixas guardadas", "Saved tracks"); symbol: "M12 21 L4 13 Q-1 4 7 4 Q10 4 12 7 Q14 4 17 4 Q25 4 20 13 Z"; flat: true; selected: root.page == 3 && root.selected-collection == "saved"; enabled: !root.busy;
+                        clicked => {
+                            if root.guest {
+                                root.preview-id = "saved";
+                                root.preview-title = self.label;
+                                root.demo-start();
+                            } else { root.show-collection("saved", self.label); }
                         }
                     }
-                    Action { label: Language.text("Início", "Home"); symbol: "M3 11 L12 3 L21 11 M5 10 V21 H10 V15 H14 V21 H19 V10"; flat: true; selected: root.page == 0 && !root.search-view; clicked => { root.page = 0; root.search-view = false; } }
-                    Action {
-                        label: Language.text("A seguir", "Up next"); symbol: "M3 5 H21 M3 11 H17 M3 17 H12 M16 15 L22 18 L16 21 Z"; flat: true; selected: root.queue-open;
-                        clicked => { root.queue-open = !root.queue-open; }
-                    }
-                    Action { label: Language.text("Ligações", "Connections"); symbol: "M6 3 V8 M12 3 V8 M4 8 H14 V11 Q14 16 9 16 Q4 16 4 11 Z M9 16 V18 Q9 21 13 21 H16 Q20 21 20 17 V13"; flat: true; selected: root.page == 2; clicked => { root.page = 2; } }
-                    Action {
-                        label: Language.text("Definições", "Settings");
-                        symbol: "M12 3 L14 6 L18 6 L18 9 L21 12 L18 14 L18 18 L14 18 L12 21 L9 18 L6 18 L6 14 L3 12 L6 9 L6 6 L9 6 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9";
-                        flat: true; selected: root.page == 4;
-                        clicked => { root.page = 4; }
-                    }
-                    Rectangle { height: 1px; background: #36312d; }
-                    Text { height: 32px; vertical-alignment: center; text: Language.text("BIBLIOTECA", "LIBRARY"); color: #b6aaa1; font-size: 11px; letter-spacing: 1.5px; font-weight: 700; }
-                    if root.demo || root.library-ready: Action {
-                        label: Language.text("Faixas guardadas", "Saved tracks"); symbol: "M12 21 L4 13 Q-1 4 7 4 Q10 4 12 7 Q14 4 17 4 Q25 4 20 13 Z"; flat: true; selected: root.page == 3 && root.selected-collection == "saved"; enabled: !root.busy;
-                        clicked => { root.show-collection("saved", Language.text("Faixas guardadas", "Saved tracks")); }
-                    }
-                    if !root.demo && !root.library-ready: Action {
-                        label: Language.text("Ligar biblioteca", "Connect library"); symbol: "M12 5 V19 M5 12 H19"; flat: true; clicked => { root.page = 2; }
+                    if !root.demo && !root.library-ready && !root.guest: Action {
+                        label: Language.text("Ligar biblioteca", "Connect library"); symbol: "M12 5 V19 M5 12 H19"; flat: true; clicked => { root.connections(true); }
                     }
                     ListView {
                         vertical-stretch: 1;
-                        for playlist in root.playlists: Rectangle {
-                            width: parent.width; height: 39px;
+                        for playlist in (root.guest ? root.demo-preview : root.playlists): Rectangle {
+                            width: parent.width; height: 60px;
                             Action {
                                 label: playlist.title;
+                                cover: root.demo || root.guest ? Artwork.cover(playlist.tone) : playlist.art;
                                 flat: true;
                                 width: parent.width; height: parent.height - 3px;
                                 enabled: !root.busy;
                                 selected: root.page == 3 && root.selected-collection == playlist.id;
-                                clicked => { root.show-collection(playlist.id, playlist.title); }
+                                clicked => { root.browse(playlist); }
                             }
                         }
                     }
@@ -631,93 +760,108 @@ export component AppWindow inherits Window {
                             clicked => { root.load-library(root.playlist-offset / 20 + 1); }
                         }
                     }
-                    Text {
-                        text: root.demo ? Language.text("DEMONSTRAÇÃO", "DEMO") : root.connected ? (root.soloist ? Language.text("SOLOIST LOCAL", "LOCAL SOLOIST") : "SPOTIFY CONNECT") : Language.text("DESLIGADO", "DISCONNECTED");
-                        color: root.connected || root.demo ? #f6bb87 : #a7b1c3;
-                        font-size: 10px; letter-spacing: 1.2px;
-                    }
-                    Text {
-                        text: root.demo ? Language.text("Faixas fictícias", "Demo tracks") : root.translate-message(root.device-name, root.language-index);
-                        color: #d5dcea; font-size: 13px; overflow: elide;
-                    }
-                    if root.demo || root.connected || root.catalog-ready: Button {
-                        text: Language.text("Desligar", "Disconnect");
-                        enabled: !root.busy;
-                        clicked => { root.logout(); }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    Action { label: Language.text("Ligações", "Connections"); symbol: "M6 3 V8 M12 3 V8 M4 8 H14 V11 Q14 16 9 16 Q4 16 4 11 Z M9 16 V18 Q9 21 13 21 H16 Q20 21 20 17 V13"; flat: true; selected: root.page == 2; clicked => { root.connections(root.connected && !root.soloist); } }
+                    Action {
+                        label: Language.text("Definições", "Settings");
+                        symbol: "M12 3 L14 6 L18 6 L18 9 L21 12 L18 14 L18 18 L14 18 L12 21 L9 18 L6 18 L6 14 L3 12 L6 9 L6 6 L9 6 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9";
+                        flat: true; selected: root.page == 4;
+                        clicked => { root.page = 4; }
                     }
                 }
             }
 
             Rectangle {
-              border-radius: 11px; background: #191817; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
-              VerticalLayout {
-                x: 0px; width: parent.width - (root.queue-open && root.width >= 1150px ? 338px : 0px);
-                padding-left: 24px; padding-right: 24px; padding-top: 14px; padding-bottom: 10px;
-                spacing: 12px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit {
-                        text <=> root.query;
-                        placeholder-text: root.guest ? Language.text("Pesquisar na demonstração", "Search the demo") : Language.text("Pesquisar faixas ou artistas", "Search tracks or artists");
-                        enabled: !root.busy;
-                        accepted => { root.submit-search(); }
-                    }
-                    Button {
-                        text: Language.text("Pesquisar", "Search"); enabled: !root.busy && root.query != "";
-                        clicked => { root.submit-search(); }
-                    }
-                }
-
+              border-radius: 12px; clip: true;
+              background: root.page == 3 ? @linear-gradient(180deg, #423963, #141414 55%) :
+                @linear-gradient(180deg, #242424, #131313 55%);
+              horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+              content := VerticalLayout {
+                x: 0px; width: parent.width - (root.docked ? 302px : 0px);
+                padding-left: self.width < 730px ? 18px : 32px;
+                padding-right: self.padding-left; padding-top: 20px; padding-bottom: 12px;
+                spacing: 16px;
                 if root.page == 0: VerticalLayout {
                     vertical-stretch: 1; spacing: 12px;
-                    if !root.search-view: Rectangle {
-                        min-height: 130px; preferred-height: 146px; max-height: 146px;
-                        border-radius: 12px; clip: true; background: #392c28;
-                        Image { source: @image-url("assets/listening-room.jpg"); image-fit: cover; }
-                        Rectangle { background: @linear-gradient(90deg, #221b1bf2 0%, #23191aa8 44%, #211a1800 78%); }
+                    if !root.search-view: HorizontalLayout {
+                        height: 38px; spacing: 8px;
+                        Text {
+                            text: root.demo ? Language.text("Demonstração", "Demo library") : Language.text("Início", "Home");
+                            color: white; font-size: 26px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        if root.guest: Button {
+                            text: Language.text("Experimentar demo", "Try the demo"); enabled: !root.busy; clicked => { root.demo-start(); }
+                        }
+                        if !root.demo && !root.library-ready: Button {
+                            text: Language.text("Ligar biblioteca", "Connect library"); primary: true; clicked => { root.connections(true); }
+                        }
+                    }
+                    if !root.search-view && root.home-playlists.length > 0: Rectangle {
+                        height: clamp(root.height * 0.5 - 152px, 150px, 340px); clip: true; border-radius: 10px;
+                        background: #332840;
+                        Image {
+                            source: root.demo || root.guest ? Artwork.cover(root.highlight.tone) :
+                                root.highlight.art.width > 0 ? root.highlight.art : @image-url("assets/listening-room.jpg");
+                            width: 100%; height: 100%; image-fit: cover;
+                        }
+                        Rectangle { background: @linear-gradient(75deg, #080808f5, #08080888 48%, #08080810); }
                         VerticalLayout {
-                            padding-left: 24px; padding-right: 14px; alignment: center; spacing: 4px;
-                            Text { text: Language.text("A tua música", "Your music"); color: #fff5e9; font-size: 42px; font-weight: 800; }
-                            Text { text: root.guest ? Language.text("Liga a tua conta ou explora a demonstração.", "Connect your account or explore the demo.") : root.demo ? Language.text("Biblioteca de demonstração", "Demo library") : Language.text("Playlists e faixas guardadas", "Playlists and saved tracks");
-                                color: #e9dcd3; font-size: 13px; }
+                            padding: root.height < 700px ? 16px : 24px; spacing: 10px; alignment: end;
+                            Text { text: Language.text("PLAYLIST EM DESTAQUE", "FEATURED PLAYLIST"); letter-spacing: 1.5px; font-size: 11px; font-weight: 700; color: #eee; }
+                            Text { text: root.highlight.title; font-size: content.width < 720px || root.height < 700px ? 32px : 44px; font-weight: 850; color: white; overflow: elide; }
                             HorizontalLayout {
-                                spacing: 8px; alignment: start;
-                                if !root.demo && !root.library-ready: Action {
-                                    label: Language.text("Ligar biblioteca", "Connect library"); primary: true; clicked => { root.page = 2; }
+                                spacing: 8px;
+                                Button {
+                                    text: Language.text("Abrir playlist", "Open playlist"); primary: true; enabled: !root.busy;
+                                    clicked => { root.browse(root.highlight); }
                                 }
-                                if root.guest: Action {
-                                    label: Language.text("Experimentar demo", "Try the demo"); enabled: !root.busy; clicked => { root.demo-start(); }
+                                Rectangle { horizontal-stretch: 1; }
+                                if root.home-playlists.length > 1: Button {
+                                    width: 36px; text: "‹"; accessible-label: Language.text("Playlist anterior", "Previous playlist");
+                                    clicked => { root.spotlight = root.spotlight <= 0 ? root.home-playlists.length - 1 : root.spotlight - 1; }
                                 }
-                                if root.demo || root.library-ready: Action {
-                                    label: Language.text("Faixas guardadas", "Saved tracks"); primary: true; enabled: !root.busy;
-                                    clicked => { root.show-collection("saved", Language.text("Faixas guardadas", "Saved tracks")); }
+                                if root.home-playlists.length > 1: Button {
+                                    width: 36px; text: "›"; accessible-label: Language.text("Próxima playlist", "Next playlist");
+                                    clicked => { root.spotlight = mod(root.spotlight + 1, root.home-playlists.length); }
                                 }
                             }
                         }
                     }
-                    if !root.search-view && root.home-playlists.length > 0: VerticalLayout {
-                        spacing: 8px; vertical-stretch: 0;
-                        Text { text: root.guest ? Language.text("Playlists de demonstração", "Demo playlists") : Language.text("As tuas playlists", "Your playlists"); color: #f7f1eb; font-size: 21px; font-weight: 750; }
+                    if !root.search-view && root.home-playlists.length == 0: Rectangle {
+                        height: clamp(root.height * 0.21, 130px, 210px);
+                        clip: true;
+                        Image {
+                            source: @image-url("assets/listening-room.jpg");
+                            width: 100%; height: 100%; image-fit: cover;
+                        }
+                        Rectangle { background: @linear-gradient(90deg, #102019f5, #0d191494 55%, #10151418); }
                         HorizontalLayout {
-                            height: 118px + (root.demo || root.guest ? 0px : 35px);
-                            spacing: 12px;
-                            for playlist in root.home-playlists: PlaylistCard {
-                                playlist: playlist; enabled: !root.busy; demo: root.demo || root.guest;
-                                open => {
-                                    if root.guest {
-                                        root.preview-id = playlist.id;
-                                        root.preview-title = playlist.title;
-                                        root.demo-start();
-                                    } else { root.show-collection(playlist.id, playlist.title); }
+                            padding: 20px; spacing: 16px;
+                            if root.track-art.width > 0: Image {
+                                width: 90px; height: 90px;
+                                source: root.track-art; image-fit: contain;
+                            }
+                            VerticalLayout {
+                                spacing: 5px; alignment: center;
+                                Text {
+                                    text: root.connected ? root.translate-message(root.device-name, root.language-index) :
+                                        Language.text("Biblioteca", "Library");
+                                    color: Theme.accent; font-weight: 650; overflow: elide;
                                 }
-                                source-link => { root.open-content("collection", playlist.id); }
+                                Text {
+                                    text: root.track-uri != "" ? root.track-title : Language.text("Escolhe o que queres ouvir", "Choose something to play");
+                                    font-size: 24px; font-weight: 750; color: Theme.text; overflow: elide;
+                                }
+                                if root.track-uri != "": Text {
+                                    text: root.artist; color: Theme.text; overflow: elide;
+                                }
                             }
                         }
                     }
                     if !root.search-view && root.library-note != "": Text {
-                        text: root.translate-message(root.library-note, root.language-index); color: #bfc4bf; wrap: word-wrap;
+                        text: root.translate-message(root.library-note, root.language-index); color: Theme.secondary; wrap: word-wrap;
                     }
-                    if !root.demo && !root.guest: HorizontalLayout {
+                    if !root.demo && !root.guest && !root.search-view: HorizontalLayout {
                         spacing: 8px;
                         LineEdit {
                             text <=> root.link; placeholder-text: Language.text("Colar link de uma faixa Spotify", "Paste a Spotify track link");
@@ -729,15 +873,44 @@ export component AppWindow inherits Window {
                             clicked => { root.play-track(root.link); }
                         }
                     }
-                    if root.search-view || root.demo || root.guest || root.saved-preview.length > 0: Text {
-                        text: root.search-view ? Language.text("Resultados da pesquisa", "Search results") : root.demo || root.guest ? Language.text("Faixas de exemplo", "Sample tracks") : Language.text("Faixas guardadas", "Saved tracks");
-                        color: #f4f6f4; font-size: 21px; font-weight: 750;
+                    if !root.search-view && root.picks.length > 0: HorizontalLayout {
+                        spacing: 6px; height: 36px;
+                        Text {
+                            text: root.demo || root.guest ? Language.text("Faixas de exemplo", "Sample tracks") : Language.text("Faixas guardadas", "Saved tracks");
+                            color: white; font-size: 21px; font-weight: 750; vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        if root.picks.length > root.columns: Button {
+                            width: 36px; text: "‹"; accessible-label: Language.text("Faixas anteriores", "Previous tracks");
+                            enabled: root.start-index > 0; clicked => { root.first-pick = max(0, root.start-index - root.columns); }
+                        }
+                        if root.picks.length > root.columns: Button {
+                            width: 36px; text: "›"; accessible-label: Language.text("Mais faixas", "More tracks");
+                            enabled: root.start-index + root.columns < root.picks.length;
+                            clicked => { root.first-pick = root.start-index + root.columns; }
+                        }
+                    }
+                    if !root.search-view && root.picks.length > 0: Rectangle {
+                        vertical-stretch: 1;
+                        property <length> tile: (self.width + 14px) / root.columns - 14px;
+                        for i in min(root.columns, root.picks.length): CoverTile {
+                            x: i * (parent.width + 14px) / root.columns; y: 0px;
+                            width: parent.tile; height: min(parent.tile + 48px, parent.height);
+                            song: root.picks[root.start-index + i]; current: self.song.uri == root.track-uri;
+                            enabled: (root.guest || root.connected || root.demo) && !root.busy;
+                            play => {
+                                if root.guest { root.preview-track = self.song.uri; root.demo-start(); }
+                                else { root.play-track(self.song.uri); }
+                            }
+                        }
+                    }
+                    if root.search-view: Text {
+                        text: Language.text("Resultados da pesquisa", "Search results"); color: white; font-size: 26px; font-weight: 750;
                     }
                     if root.search-view && root.search-note != "": Text {
-                        text: root.translate-message(root.search-note, root.language-index); color: #bfc4bf; font-size: 12px; wrap: word-wrap;
+                        text: root.translate-message(root.search-note, root.language-index); color: Theme.secondary; font-size: 12px; wrap: word-wrap;
                     }
-                    if root.search-view ? root.tracks.length > 0 : root.guest || root.demo || root.saved-preview.length > 0: TrackList {
-                        tracks: root.search-view ? root.tracks : root.guest || root.demo ? root.demo-songs : root.saved-preview;
+                    if root.search-view && root.tracks.length > 0: TrackList {
+                        tracks: root.tracks;
                         current: root.track-uri;
                         ready: (root.guest || root.connected || root.demo) && !root.busy;
                         spotify-links: !root.demo && !root.guest;
@@ -748,11 +921,11 @@ export component AppWindow inherits Window {
                         source-link(uri) => { root.open-content("track", uri); }
                         vertical-stretch: 1;
                     }
-                    if !root.guest && !root.demo && !root.search-view && root.saved-preview.length == 0: Rectangle {
+                    if root.search-view ? root.tracks.length == 0 : (!root.guest && !root.demo && root.saved-preview.length == 0): Rectangle {
                         vertical-stretch: 1;
                         VerticalLayout {
                             spacing: 8px; alignment: start;
-                            if root.library-ready && root.featured.length == 0 && root.library-note == "": Button {
+                            if !root.search-view && root.library-ready && root.featured.length == 0 && root.library-note == "": Button {
                                 text: Language.text("Carregar playlists", "Load playlists"); enabled: !root.busy;
                                 clicked => { root.load-library(0); }
                             }
@@ -762,33 +935,45 @@ export component AppWindow inherits Window {
 
                 if root.page == 3: VerticalLayout {
                     vertical-stretch: 1; spacing: 12px;
-                    Rectangle {
-                        height: 118px; border-radius: 10px; clip: true;
-                        background: @linear-gradient(120deg, #58392e 0%, #30272c 100%);
-                        if root.demo && root.selected-collection != "saved": Image {
-                            source: Artwork.cover(root.selected-collection == "demo-noite" ? 0 : root.selected-collection == "demo-calma" ? 1 : 2);
-                            image-fit: cover;
+                    HorizontalLayout {
+                        height: clamp(root.height * 0.23, 140px, 230px); spacing: 22px;
+                        Rectangle {
+                            width: self.height; border-radius: 8px; clip: true;
+                            background: @linear-gradient(135deg, #4920cf, #a5e3d3);
+                            if root.selected-collection != "saved" && root.selected-art.width > 0: Image {
+                                source: root.selected-art; width: 100%; height: 100%; image-fit: cover;
+                            }
+                            if root.selected-collection == "saved" || root.selected-art.width == 0: Text {
+                                text: root.selected-collection == "saved" ? "♥" : "♫"; font-size: 66px; color: white;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
                         }
-                        Rectangle { background: @linear-gradient(90deg, #171413ef, #17141318); }
                         VerticalLayout {
-                            padding: 16px; alignment: center; spacing: 5px;
-                            Text { text: root.selected-collection == "saved" ? Language.text("BIBLIOTECA", "LIBRARY") : "PLAYLIST"; color: #d7dfe9; font-size: 11px; letter-spacing: 1.2px; }
-                            Text { text: root.selected-collection == "saved" ? Language.text("Faixas guardadas", "Saved tracks") : root.selected-title; color: #f7f8fa; font-size: 31px; font-weight: 800; overflow: elide; }
+                            spacing: 8px; alignment: end; horizontal-stretch: 1;
+                            Text { text: root.selected-collection == "saved" ? Language.text("Biblioteca", "Library") : "Playlist"; color: white; font-weight: 600; }
+                            Text { text: root.selected-collection == "saved" ? Language.text("Faixas guardadas", "Saved tracks") : root.selected-title;
+                                color: white; font-size: content.width < 720px ? 31px : 42px; font-weight: 850; wrap: word-wrap; overflow: elide; max-height: 110px; }
                         }
                     }
                     HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: Language.text("Faixas", "Tracks"); color: #f4f6f4; font-size: 21px; font-weight: 750; vertical-alignment: center; }
+                        spacing: 12px;
+                        PlaybackButton {
+                            glyph: @image-url("assets/play.svg"); prominent: true;
+                            label: Language.text("Ouvir a primeira faixa desta página", "Play first track on this page");
+                            enabled: (root.demo || root.connected) && !root.busy && root.collection-id == root.selected-collection && root.collection-tracks.length > 0;
+                            clicked => { root.play-track(root.collection-tracks[0].uri); }
+                        }
+                        Text { text: Language.text("Faixas", "Tracks"); color: Theme.text; font-size: 20px; font-weight: 750; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         if !root.demo: Button {
                             text: Language.text("Abrir no Spotify", "Open in Spotify"); clicked => { root.open-content("collection", root.selected-collection); }
                         }
                     }
                     if root.collection-id == root.selected-collection && root.collection-note != "": Text {
-                        text: root.translate-message(root.collection-note, root.language-index); color: #bcc3bc; wrap: word-wrap;
+                        text: root.translate-message(root.collection-note, root.language-index); color: Theme.secondary; wrap: word-wrap;
                     }
                     if root.busy && root.collection-id != root.selected-collection: Text {
-                        text: Language.text("A carregar faixas…", "Loading tracks…"); color: #bcc3bc;
+                        text: Language.text("A carregar faixas…", "Loading tracks…"); color: Theme.secondary;
                     }
                     if root.collection-id == root.selected-collection: TrackList {
                         tracks: root.collection-tracks; current: root.track-uri;
@@ -813,22 +998,33 @@ export component AppWindow inherits Window {
 
                 if root.page == 4: VerticalLayout {
                     vertical-stretch: 1; spacing: 14px;
-                    Text { text: Language.text("Definições", "Settings"); color: #f5f6fa; font-size: 27px; font-weight: 750; }
+                    Text { text: Language.text("Definições", "Settings"); color: Theme.text; font-size: 30px; font-weight: 750; }
                     Rectangle {
-                        border-radius: 11px; background: #242221;
+                        border-radius: 11px; background: Theme.panel;
                         VerticalLayout {
-                            padding: 16px; spacing: 9px;
-                            Text { text: Language.text("Idioma da aplicação", "App language"); color: #f5f6fa; font-size: 16px; font-weight: 700; }
-                            ComboBox {
-                                accessible-label: Language.text("Idioma da aplicação", "App language");
-                                model: ["Português (Portugal)", "English"];
-                                current-index <=> root.language-index;
+                            padding: 20px; spacing: 14px;
+                            Text { text: Language.text("Idioma da aplicação", "App language"); color: Theme.text; font-size: 16px; font-weight: 700; }
+                            HorizontalLayout {
+                                spacing: 10px; alignment: start;
+                                for name[i] in ["Português (Portugal)", "English"]: Action {
+                                    label: name; primary: root.language-index == i;
+                                    clicked => { root.language-index = i; }
+                                }
                             }
                         }
                     }
-                    HorizontalLayout {
-                        alignment: start;
-                        Button { text: Language.text("Sobre o SpotifyRS", "About SpotifyRS"); clicked => { about.show(); } }
+                    Rectangle {
+                        border-radius: 11px; background: Theme.panel;
+                        HorizontalLayout {
+                            padding: 20px; spacing: 16px;
+                            Image { width: 36px; height: 36px; source: root.icon; }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 3px;
+                                Text { text: "SpotifyRS"; font-size: 16px; font-weight: 700; color: Theme.text; }
+                                Text { text: Language.text("Versão ", "Version ") + root.app-version; color: Theme.secondary; }
+                            }
+                            Button { text: Language.text("Sobre o SpotifyRS", "About SpotifyRS"); clicked => { about.show(); } }
+                        }
                     }
                     Rectangle { vertical-stretch: 1; }
                 }
@@ -837,13 +1033,32 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 13px;
-                        Text { text: Language.text("Ligações", "Connections"); color: #f5f6fa; font-size: 27px; font-weight: 750; }
-                        Rectangle {
-                            border-radius: 11px; background: #242221;
+                        HorizontalLayout {
+                            Text { text: Language.text("Ligações", "Connections"); color: Theme.text; font-size: 30px; font-weight: 750; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.demo || root.connected || root.catalog-ready: Button {
+                                text: root.demo ? Language.text("Sair da demonstração", "Exit demo") : Language.text("Desligar", "Disconnect");
+                                enabled: !root.busy; clicked => { root.logout(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px; alignment: start;
+                            Action {
+                                label: "Soloist"; selected: !root.spotify-tab; enabled: !root.authorizing;
+                                clicked => { root.spotify-tab = false; }
+                            }
+                            Action {
+                                label: Language.text("Biblioteca e Spotify Connect", "Library & Spotify Connect");
+                                selected: root.spotify-tab; enabled: !root.authorizing;
+                                clicked => { root.spotify-tab = true; }
+                            }
+                        }
+                        if !root.spotify-tab: Rectangle {
+                            border-radius: 11px; background: Theme.panel;
                             VerticalLayout {
-                                padding: 14px; spacing: 8px;
-                                Text { text: Language.text("Reprodução local", "Local playback"); color: #f5f6fa; font-size: 16px; font-weight: 700; }
-                                Text { text: Language.text("Inicia o Soloist neste computador ou liga a uma instância já aberta.", "Start Soloist on this computer or connect to a running instance."); color: #b6c1d3; wrap: word-wrap; }
+                                padding: 18px; spacing: 10px;
+                                Text { text: Language.text("Reprodução local", "Local playback"); color: Theme.text; font-size: 16px; font-weight: 700; }
+                                Text { text: Language.text("Inicia o Soloist neste computador ou liga a uma instância já aberta.", "Start Soloist on this computer or connect to a running instance."); color: Theme.secondary; wrap: word-wrap; }
                                 if root.soloist-launch-supported: VerticalLayout {
                                     spacing: 8px;
                                     LineEdit {
@@ -867,7 +1082,10 @@ export component AppWindow inherits Window {
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    LineEdit { text <=> root.soloist-address; enabled: !root.busy; }
+                                    LineEdit {
+                                        text <=> root.soloist-address; enabled: !root.busy; min-width: 115px;
+                                        accessible-label: Language.text("Endereço do Soloist", "Soloist address");
+                                    }
                                     if root.soloist-launch-supported: Button {
                                         text: Language.text("Iniciar e ligar Soloist", "Start and connect Soloist"); primary: true; enabled: !root.busy;
                                         clicked => { root.soloist-start(root.soloist-address, root.soloist-executable, root.soloist-key, root.remember-soloist-key); }
@@ -880,12 +1098,12 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        Rectangle {
-                            border-radius: 11px; background: #242221;
+                        if root.spotify-tab: Rectangle {
+                            border-radius: 11px; background: Theme.panel;
                             VerticalLayout {
-                                padding: 14px; spacing: 8px;
-                                Text { text: root.catalog-ready ? Language.text("Catálogo autorizado", "Catalogue authorised") : Language.text("Catálogo e Spotify Connect", "Catalogue and Spotify Connect"); color: #f5f6fa; font-size: 16px; font-weight: 700; }
-                                Text { text: Language.text("Autoriza a biblioteca para veres as tuas playlists, faixas guardadas e pesquisares por nome.", "Authorise the library to browse your playlists, see saved tracks and search by name."); color: #b6c1d3; wrap: word-wrap; }
+                                padding: 18px; spacing: 10px;
+                                Text { text: root.catalog-ready ? Language.text("Catálogo autorizado", "Catalogue authorised") : Language.text("Catálogo e Spotify Connect", "Catalogue and Spotify Connect"); color: Theme.text; font-size: 16px; font-weight: 700; }
+                                Text { text: Language.text("Autoriza a biblioteca para veres as tuas playlists, faixas guardadas e pesquisares por nome.", "Authorise the library to browse your playlists, see saved tracks and search by name."); color: Theme.secondary; wrap: word-wrap; }
                                 LineEdit { text <=> root.client-id; placeholder-text: Language.text("Client ID da aplicação Spotify", "Spotify application Client ID"); enabled: !root.busy; }
                                 HorizontalLayout {
                                     spacing: 8px; alignment: start;
@@ -897,69 +1115,67 @@ export component AppWindow inherits Window {
                                     spacing: 8px; alignment: start;
                                     Button { text: Language.text("Abrir Spotify for Developers", "Open Spotify for Developers"); enabled: !root.busy; clicked => { root.open-dashboard(); } }
                                     Button { text: Language.text("Esquecer autorização", "Forget authorisation"); enabled: !root.busy; clicked => { root.forget-authorization(); } }
-                                    if root.authorizing: Button { text: Language.text("Cancelar autorização", "Cancel authorisation"); clicked => { root.cancel-auth(); } }
                                 }
-                                Text { text: Language.text("Endereço de retorno: http://127.0.0.1:8888/callback", "Redirect URI: http://127.0.0.1:8888/callback"); color: #a7b1c3; font-size: 12px; wrap: word-wrap; }
+                                if root.authorizing: Button { text: Language.text("Cancelar autorização", "Cancel authorisation"); clicked => { root.cancel-auth(); } }
+                                Text { text: Language.text("Endereço de retorno: http://127.0.0.1:8888/callback", "Redirect URI: http://127.0.0.1:8888/callback"); color: Theme.secondary; font-size: 12px; wrap: word-wrap; }
                             }
                         }
-                        if root.connected && !root.soloist: HorizontalLayout {
+                        if root.spotify-tab && root.connected && !root.soloist: HorizontalLayout {
                             spacing: 8px;
                             ComboBox { model: root.devices; current-index <=> root.selected-device; enabled: !root.busy; }
                             Button { text: Language.text("Usar dispositivo", "Use device"); enabled: !root.busy && root.selected-device >= 0; clicked => { root.transfer(root.selected-device); } }
                         }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
-                            Button { text: Language.text("Experimentar demonstração", "Try the demo"); enabled: !root.busy; clicked => { root.page = 0; root.demo-start(); } }
+                            if !root.demo: Button { text: Language.text("Experimentar demonstração", "Try the demo"); enabled: !root.busy; clicked => { root.page = 0; root.demo-start(); } }
                             if root.connected: Button { text: Language.text("Atualizar estado", "Refresh playback"); enabled: !root.busy; clicked => { root.refresh(); } }
                         }
                     }
                 }
 
-                HorizontalLayout {
+                if root.status != "" || root.connected || root.library-ready || root.catalog-ready: HorizontalLayout {
                     spacing: 9px;
                     if !root.demo && (root.connected || root.library-ready || root.catalog-ready): Image {
                         source: @image-url("assets/spotify-attribution.svg"); width: 24px; height: 24px;
                     }
                     Text {
-                        text: root.translate-message(root.status, root.language-index); color: #a9b5c8; font-size: 12px;
+                        text: root.translate-message(root.status, root.language-index);
+                        wrap: root.page == 2 ? word-wrap : no-wrap; color: Theme.secondary; font-size: 12px;
                         vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
                     }
                 }
               }
+              if root.docked: Rectangle { x: parent.width - 310px; width: 8px; background: #050505; }
               if root.queue-open: Rectangle {
-                x: parent.width - self.width; width: 338px; height: parent.height;
-                background: #221f1d; border-radius: 11px; border-width: 1px; border-color: #463b33;
+                x: parent.width - self.width; width: 302px; height: parent.height;
+                background: #141414; border-radius: 12px;
                 TouchArea {}
                 VerticalLayout {
-                    padding: 15px; spacing: 10px;
+                    padding: 18px; spacing: 14px;
                     HorizontalLayout {
-                        Text { text: Language.text("A seguir", "Up next"); color: #fff2e6; font-size: 23px; font-weight: 700; vertical-alignment: center; }
+                        spacing: 6px;
+                        Text { text: Language.text("A seguir", "Up next"); color: Theme.text; font-size: 23px; font-weight: 700; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         Button { text: "↻"; accessible-label: Language.text("Atualizar fila", "Refresh queue"); enabled: root.queue-context != "" && !root.busy; clicked => { root.refresh-queue(); } }
                         Button { text: "×"; accessible-label: Language.text("Fechar fila", "Close queue"); clicked => { root.queue-open = false; } }
                     }
-                    if root.track-uri != "": Text { text: Language.text("Agora a tocar", "Now playing"); color: #f6bb87; font-weight: 650; }
-                    if root.track-uri != "": Rectangle {
-                        height: 58px; border-radius: 8px; background: #352b24;
-                        HorizontalLayout {
-                            padding: 8px; spacing: 10px;
-                            Rectangle {
-                                width: 42px; height: 42px; background: #544235; border-radius: 5px; clip: true;
-                                if root.track-art.width > 0 || root.track-demo-tone >= 0: Image { source: root.track-art.width > 0 ? root.track-art : Artwork.cover(root.track-demo-tone); image-fit: cover; }
-                                if root.track-art.width == 0 && root.track-demo-tone < 0: Text { text: "♪"; color: #f6bb87; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                alignment: center; spacing: 2px;
-                                Text { text: root.track-title; color: #fff2e6; font-weight: 650; overflow: elide; }
-                                Text { text: root.artist; color: #cfbfb1; font-size: 12px; overflow: elide; }
-                            }
+                    if root.track-uri != "" && (root.track-art.width > 0 || root.track-demo-tone >= 0): Rectangle {
+                        height: min(266px, root.height * 0.30); clip: true; border-radius: 9px;
+                        Image {
+                            source: root.track-art.width > 0 ? root.track-art : Artwork.cover(root.track-demo-tone);
+                            width: 100%; height: 100%; image-fit: cover;
                         }
                     }
-                    if root.queue-context != "": Text { text: Language.text("Próximas faixas", "Upcoming tracks"); color: #e3d6cb; font-weight: 650; }
+                    if root.track-uri != "": VerticalLayout {
+                        spacing: 4px;
+                        Text { text: root.track-title; color: white; font-weight: 800; font-size: 21px; overflow: elide; }
+                        Text { text: root.artist; color: Theme.secondary; overflow: elide; }
+                    }
+                    if root.queue-context != "": Text { text: Language.text("Próximas faixas", "Upcoming tracks"); color: Theme.text; font-weight: 650; }
                     if root.queue-context == "" || root.queue-note != "" || root.queue.length == 0: Text {
                         text: root.queue-context == "" ? Language.text("Liga um dispositivo para veres a fila.", "Connect a device to see the queue.") :
                             root.queue-note != "" ? root.translate-message(root.queue-note, root.language-index) : Language.text("A carregar a fila…", "Loading queue…");
-                        color: #bdb1a8; wrap: word-wrap;
+                        color: Theme.secondary; wrap: word-wrap;
                     }
                     TrackList {
                         compact: true; vertical-stretch: 1; tracks: root.queue-context != "" ? root.queue : [];
@@ -971,33 +1187,33 @@ export component AppWindow inherits Window {
               }
             }
         }
-        Rectangle { height: 1px; background: #36312d; }
+        Rectangle { height: 1px; background: Theme.line; }
         Rectangle {
-            height: 85px; background: #141312;
+            height: 94px; background: #050505;
             HorizontalLayout {
-                padding-left: 16px; padding-right: 16px; spacing: 17px;
+                padding-left: 22px; padding-right: 22px; spacing: 14px;
                 VerticalLayout {
-                    width: 44px;
+                    width: 56px;
                     alignment: center;
                     Rectangle {
-                        height: 44px; border-radius: 9px;
-                        background: #292520; clip: true;
+                        height: 56px; border-radius: 8px;
+                        background: Theme.hover; clip: true;
                         if root.track-art.width > 0 || root.track-demo-tone >= 0: Image {
                             source: root.track-art.width > 0 ? root.track-art : Artwork.cover(root.track-demo-tone);
-                            image-fit: cover;
+                            width: 100%; height: 100%; image-fit: ImageFit.cover;
                         }
-                        if root.track-art.width == 0 && root.track-demo-tone < 0: Text { text: "♪"; color: #e8eef9; font-size: 21px; horizontal-alignment: center; vertical-alignment: center; }
+                        if root.track-art.width == 0 && root.track-demo-tone < 0: Text { text: "♪"; color: Theme.text; font-size: 21px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
                 VerticalLayout {
-                    width: 181px; alignment: center; spacing: 3px;
-                    Text { text: root.track-uri == "" ? root.translate-message(root.track-title, root.language-index) : root.track-title; color: #f5f6fa; font-weight: 700; overflow: elide; }
-                    Text { text: root.track-uri == "" ? root.translate-message(root.artist, root.language-index) : root.artist; color: #aab5c7; font-size: 12px; overflow: elide; }
+                    width: 154px; alignment: center; spacing: 3px;
+                    Text { text: root.track-uri == "" ? root.translate-message(root.track-title, root.language-index) : root.track-title; color: Theme.text; font-weight: 700; overflow: elide; }
+                    Text { text: root.track-uri == "" ? root.translate-message(root.artist, root.language-index) : root.artist; color: Theme.secondary; font-size: 12px; overflow: elide; }
                 }
                 VerticalLayout {
-                    alignment: center; horizontal-stretch: 1; spacing: 8px;
+                    alignment: center; horizontal-stretch: 1; spacing: 5px;
                     HorizontalLayout {
-                        alignment: center; spacing: 10px;
+                        alignment: center; spacing: 14px;
                         PlaybackButton {
                             glyph: @image-url("assets/shuffle.svg");
                             label: !root.can-shuffle ? Language.text("Reprodução aleatória indisponível", "Shuffle unavailable") :
@@ -1034,45 +1250,39 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 9px;
-                        Text { text: root.elapsed; color: #aab5c7; font-size: 11px; vertical-alignment: center; }
-                        SeekBar {
-                            elapsed: root.elapsed-ms; duration: root.duration-ms;
+                        Text { text: root.elapsed; color: Theme.secondary; font-size: 11px; vertical-alignment: center; }
+                        PlayerSlider {
+                            label: Language.text("Posição na faixa", "Track position");
+                            value: root.elapsed-ms; maximum: root.duration-ms;
+                            step-size: 5000; scale-factor: 1000;
                             uri: root.track-uri; device: root.volume-device;
                             enabled: root.can-seek && !root.busy;
-                            format-position(ms) => { return root.format-position(ms); }
-                            seek(ms) => { root.seek(root.track-uri, root.volume-device, clamp(ms, 0, root.duration-ms - 1)); }
+                            format-value(ms) => { return root.format-position(ms); }
+                            commit(ms) => { root.seek(root.track-uri, root.volume-device, clamp(ms, 0, root.duration-ms - 1)); }
                         }
-                        Text { text: root.duration; color: #aab5c7; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.duration; color: Theme.secondary; font-size: 11px; vertical-alignment: center; }
                     }
                 }
                 VerticalLayout {
-                    width: 149px; alignment: center; spacing: 4px;
+                    width: 224px; alignment: center; spacing: 4px;
                     HorizontalLayout {
-                        height: 26px; spacing: 6px;
+                        height: 26px; spacing: 6px; padding-left: 48px;
                         Image {
                             width: 17px; height: 17px;
                             source: @image-url("assets/volume.svg");
-                            colorize: root.volume >= 0 ? #b0bac9 : #697382;
+                            colorize: root.volume >= 0 ? Theme.secondary : #647069;
                         }
-                        Slider {
-                            accessible-label: "Volume";
+                        PlayerSlider {
+                            label: "Volume"; maximum: 100; step-size: 1; value: root.volume-draft;
+                            device: root.volume-device;
                             enabled: root.volume >= 0 && root.fresh && (!root.busy || root.volume-pending);
-                            value <=> root.volume-draft;
-                            released(value) => { root.commit-volume(value); }
-                            accessible-action-set-value(value) => {
-                                if self.enabled && value.is-float() { root.commit-volume(value.to-float()); }
-                            }
-                            accessible-action-increment => {
-                                if self.enabled { root.commit-volume(self.value + self.step); }
-                            }
-                            accessible-action-decrement => {
-                                if self.enabled { root.commit-volume(self.value - self.step); }
-                            }
+                            format-value(percent) => { return percent + "%"; }
+                            commit(percent) => { root.commit-volume(percent); }
                         }
                         Text {
                             width: 34px; font-size: 11px;
-                            text: root.volume >= 0 ? round(root.volume-draft) + "%" : "—";
-                            color: #aab5c7; horizontal-alignment: right; vertical-alignment: center;
+                            text: root.volume >= 0 ? root.volume-draft + "%" : "—";
+                            color: Theme.secondary; horizontal-alignment: right; vertical-alignment: center;
                         }
                     }
                     if !root.demo && root.connected && root.track-uri != "": Button { text: Language.text("Abrir no Spotify", "Open in Spotify"); clicked => { root.open-spotify(); } }

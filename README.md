@@ -6,7 +6,7 @@ Browse your Spotify library, choose what plays next, and control playback from a
 
 [Download for Windows x64](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Windows-x64.zip) · [Download the Linux AppImage](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Linux-x86_64.AppImage) · [Build from source](#build-from-source) · [Set up playback](#set-up-playback)
 
-![SpotifyRS in demo mode, showing three playlists, sample tracks with artwork, and playback controls along the bottom of the window.](outputs/SpotifyRS/screenshots/home-demo-en.jpg)
+![SpotifyRS in demo mode, showing the library, a featured playlist, sample tracks, the queue and playback controls.](outputs/SpotifyRS/screenshots/home-demo-en.jpg)
 
 ## Try it in a minute
 
@@ -21,9 +21,11 @@ chmod +x SpotifyRS-Linux-x86_64.AppImage
 
 If FUSE is unavailable, use `./SpotifyRS-Linux-x86_64.AppImage --appimage-extract-and-run --demo`.
 
-Open **Connections → Try the demo**. Pick one of the three sample playlists, search for *Linha Clara*, or open **Up next** in the player. The panel shows the current track and the upcoming songs while you browse. Click or drag the progress bar to jump within a track. With the bar focused, the arrow keys move five seconds at a time.
+Choose **Try the demo** on **Home**. Pick a playlist in **Your Library**, browse the featured playlists with the arrows, or search for *Linha Clara* at the top. Use the queue button in the player to show or hide **Up next**. The panel shows the current track and the upcoming songs while you browse. Click or drag the progress bar to jump within a track. With the bar focused, the arrow keys move five seconds at a time.
 
-To change the language, open **Settings → App language**. SpotifyRS remembers your choice and shows the installed version under **Help → About**.
+When Shuffle is on, the arrows turn green and a green dot appears below them.
+
+To change the language, open **Settings → App language**. SpotifyRS remembers your choice and shows the installed version under **Settings → About SpotifyRS**.
 
 The demo is silent and works without a Spotify account. To hear music, choose where you want it to play.
 
@@ -31,8 +33,8 @@ The demo is silent and works without a Spotify account. To hear music, choose wh
 
 | Where you want to listen | What you need | What to do |
 | --- | --- | --- |
-| On this computer | The official Soloist executable and a Soloist key | Open **Connections**, enter the executable path and key, then select **Start and connect Soloist**. For the first pairing, select **SpotifyRS local** in Spotify’s device picker on the same network. |
-| On a phone, speaker, or another computer | Spotify Premium, a Spotify developer app, and a Spotify Connect device | Start a track on the device. In SpotifyRS, enter your Client ID under **Connections**, choose **Connect via Web API**, then select the device and **Use device**. |
+| On this computer | The official Soloist executable and a Soloist key | Open **Connections → Soloist**, enter the executable path and key, then select **Start and connect Soloist**. For the first pairing, select **SpotifyRS local** in Spotify’s device picker on the same network. |
+| On a phone, speaker, or another computer | Spotify Premium, a Spotify developer app, and a Spotify Connect device | Start a track on the device. In SpotifyRS, enter your Client ID under **Connections → Library & Spotify Connect**, choose **Connect via Web API**, then select the device and **Use device**. |
 
 With Soloist connected, paste a Spotify track link into **Home** and choose **Play link**, or open **Up next** to pick an upcoming track. If you want the app to activate this computer whenever it opens, enable **Start and activate Soloist on launch**. [Soloist setup guide (Portuguese)](outputs/SpotifyRS/SOLOIST.md)
 
@@ -45,7 +47,7 @@ With Soloist connected, paste a Spotify track link into **Home** and choose **Pl
 
 ### Bring in your library
 
-In your Spotify developer app, register `http://127.0.0.1:8888/callback` as the redirect URI. Copy the **Client ID** to **Connections → Authorise library** and complete the sign-in in your browser. You can then browse saved tracks, search by title or artist, and explore playlists with their artwork. Spotify allows track listings for playlists you own or collaborate on. For other playlists, choose **Open in Spotify**. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
+In your Spotify developer app, register `http://127.0.0.1:8888/callback` as the redirect URI. Copy the **Client ID** to **Connections → Library & Spotify Connect → Authorise library** and complete the sign-in in your browser. You can then browse saved tracks, search by title or artist, and explore playlists with their artwork. Spotify allows track listings for playlists you own or collaborate on. For other playlists, choose **Open in Spotify**. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
 SpotifyRS uses OAuth with PKCE. It stores refresh tokens in Windows Credential Manager or an unlocked Secret Service keyring on Linux. **Forget authorisation** removes the locally saved authorisation.
 
