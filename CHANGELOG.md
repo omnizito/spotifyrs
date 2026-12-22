@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.7
+
+- The volume now changes while you drag the slider, and the other controls stay available while it moves.
+- **Repeat** now works when you play a single song from search or a link. Spotify's players ignore repeat in that case, so SpotifyRS starts the song again itself. Click once to repeat the song and again to turn it off. SpotifyRS must stay open.
+- SpotifyRS has a Windows installer. It installs for your user without administrator rights and adds a Start menu entry.
+- SpotifyRS updates itself. Copies from the installer and the AppImage download new versions in the background, check them against the checksum on GitHub, and install them when you choose **Restart to update** or close the app. The portable ZIP and system packages show a download link instead. You can turn this off in **Settings → Updates**.
+
+Versions up to v0.1.6 cannot update themselves, so install this one manually once.
+
+### Downloads
+
+- **Windows x64.** Run `SpotifyRS-Windows-x64-Setup.exe`. It isn't code-signed, so Windows SmartScreen may ask you to confirm. For a portable copy, extract `SpotifyRS-Windows-x64.zip` instead.
+- **Linux x86_64.** Make `SpotifyRS-Linux-x86_64.AppImage` executable and launch it.
+- **Checksums.** Verify any download with `SHA256SUMS.txt`.
+
 ## v0.1.6
 
 - Click **Repeat** to cycle through repeat all, repeat one and off. A green dot marks active repeat and a **1** marks repeat one. The queue button is now beside the volume control.

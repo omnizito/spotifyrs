@@ -6,14 +6,16 @@ use spotifyrs::{
     model,
     settings::{self, Language, Settings},
     soloist_launcher,
+    updater::{self, Install, Outcome, Update},
     worker::{self, Command, Snapshot},
 };
 use std::{
+    cell::Cell,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{sync_channel, SyncSender},
-        Arc,
+        Arc, Mutex,
     },
 };
 slint::include_modules!();
@@ -60,8 +62,19 @@ fn render(ui: &AppWindow, state: Snapshot, library_changed: bool, playlists_chan
     ui.set_can_toggle(state.fresh && p.permits(if p.is_playing { "pausing" } else { "resuming" }));
     ui.set_can_seek(state.fresh && p.can_seek());
     ui.set_can_next(state.fresh && p.permits("skipping_next"));
-    ui.set_repeat_mode(p.repeat_state.as_str().into());
-    ui.set_can_repeat(state.fresh && p.next_repeat().is_some());
+    ui.set_repeat_mode(
+        if state.repeat_one.is_some() {
+            model::Repeat::Track
+        } else {
+            p.repeat_state
+        }
+        .as_str()
+        .into(),
+    );
+    ui.set_can_repeat(
+        state.fresh
+            && (state.repeat_one.is_some() || p.next_repeat().is_some() || p.needs_local_repeat()),
+    );
     ui.set_smart_shuffle(state.smart.is_some());
     ui.set_shuffled(p.shuffle_state.unwrap_or(false));
     ui.set_can_shuffle(state.fresh && p.can_shuffle());
@@ -276,18 +289,46 @@ fn current_settings(ui: &AppWindow) -> Settings {
         } else {
             Language::Portuguese
         },
+        automatic_updates: ui.get_automatic_updates(),
     };
     settings.normalize();
     settings
 }
 
+/// Checks for a release in the background and downloads it when this copy can
+/// install it. The result waits in `ready` until the app closes.
+fn check_for_updates(ui: &AppWindow, install: &Install, ready: &Arc<Mutex<Option<Update>>>) {
+    if matches!(
+        ui.get_update_status(),
+        UpdateStatus::Checking | UpdateStatus::Ready
+    ) {
+        return;
+    }
+    ui.set_update_status(UpdateStatus::Checking);
+    let (weak, install, ready) = (ui.as_weak(), install.clone(), ready.clone());
+    std::thread::spawn(move || {
+        let (status, version) = match updater::check(&install) {
+            Ok(Outcome::UpToDate) => (UpdateStatus::Current, String::new()),
+            Ok(Outcome::Available(version)) => (UpdateStatus::Available, version),
+            Ok(Outcome::Ready(update)) => {
+                let version = update.version.clone();
+                if let Ok(mut ready) = ready.lock() {
+                    *ready = Some(update);
+                }
+                (UpdateStatus::Ready, version)
+            }
+            Err(_) => (UpdateStatus::Failed, String::new()),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_update_version(version.into());
+            ui.set_update_status(status);
+        });
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
-    ui.set_app_version(
-        option_env!("SPOTIFYRS_BUILD_VERSION")
-            .unwrap_or(env!("CARGO_PKG_VERSION"))
-            .into(),
-    );
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     track_art::start(&ui)?;
     ui.set_demo_preview(ModelRc::from(Rc::new(VecModel::from(playlist_rows(
         &library::demo(),
@@ -319,6 +360,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_soloist_address(saved.soloist_address.as_str().into());
     ui.set_remember_soloist_key(saved.remember_soloist_key);
     ui.set_auto_start_soloist(saved.auto_start_soloist);
+    ui.set_automatic_updates(saved.automatic_updates);
     if saved.soloist_executable.is_empty() {
         if let Some(path) = soloist_launcher::find_executable() {
             ui.set_soloist_executable(path.to_string_lossy().as_ref().into());
@@ -508,9 +550,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_set_shuffle(move |enabled| dispatch(&weak, &tx, Command::SetShuffle(enabled)));
     }
     {
-        let (weak, tx) = (ui.as_weak(), tx.clone());
+        let tx = tx.clone();
         ui.on_set_volume(move |volume| {
-            dispatch(&weak, &tx, Command::SetVolume(volume.clamp(0, 100) as u8));
+            // Volume does not lock the other controls. The slider keeps the
+            // value and tries again if the worker has no room for it.
+            tx.try_send(Command::SetVolume(volume.clamp(0, 100) as u8))
+                .is_ok()
         });
     }
     {
@@ -562,7 +607,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    if std::env::args().any(|arg| arg == "--demo") {
+    let install = Install::detect();
+    let update = Arc::new(Mutex::new(None));
+    let restart = Rc::new(Cell::new(false));
+    install.clean_up();
+    {
+        let (weak, install, update) = (ui.as_weak(), install.clone(), update.clone());
+        ui.on_check_updates(move || {
+            if let Some(ui) = weak.upgrade() {
+                check_for_updates(&ui, &install, &update);
+            }
+        });
+    }
+    {
+        let (weak, restart) = (ui.as_weak(), restart.clone());
+        ui.on_apply_update(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_status() == UpdateStatus::Ready {
+                restart.set(true);
+                let _ = slint::quit_event_loop();
+            } else if webbrowser::open(updater::RELEASES_PAGE).is_err() {
+                ui.set_status("Não foi possível abrir o navegador.".into());
+            }
+        });
+    }
+    let demo = std::env::args().any(|arg| arg == "--demo");
+    if initial.automatic_updates && !demo {
+        check_for_updates(&ui, &install, &update);
+    }
+    if demo {
         let _ = tx.try_send(Command::Demo);
     } else {
         if !initial.client_id.is_empty() {
@@ -599,6 +672,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     cancelled.store(true, Ordering::Relaxed);
     let _ = tx.send(Command::Stop);
     let _ = handle.join();
+    let update = update.lock().ok().and_then(|mut update| update.take());
+    if let Some(update) = update {
+        update.finish(restart.get())?;
+    }
     saved?;
     result.map_err(Into::into)
 }

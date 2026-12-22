@@ -7,4 +7,5 @@ pub mod model;
 pub mod settings;
 pub mod soloist;
 pub mod soloist_launcher;
+pub mod updater;
 pub mod worker;

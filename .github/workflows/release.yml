@@ -1,16 +1,15 @@
 name: Desktop release
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 env:
   CARGO_INCREMENTAL: 0
-  SPOTIFYRS_BUILD_VERSION: ${{ github.ref_name }}
 jobs:
   build:
-    if: startsWith(github.ref, 'refs/tags/v')
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
@@ -20,6 +19,10 @@ jobs:
         working-directory: outputs/SpotifyRS
     steps:
       - uses: actions/checkout@v4
+      # The updater compares the release tag with the version in Cargo.toml.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libssl-dev libxkbcommon-x11-0 xvfb x11-utils
       - run: rustup toolchain install 1.99.1 --profile minimal
@@ -42,6 +45,35 @@ jobs:
           mkdir dist, portable
           Copy-Item target/release/spotifyrs.exe,../../LICENSE,THIRD_PARTY_NOTICES.md,SOLOIST.md,licenses portable -Recurse
           Compress-Archive portable/* dist/SpotifyRS-Windows-x64.zip
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$version" packaging\windows\spotifyrs.iss
+          if ($LASTEXITCODE) { throw 'Could not build the installer' }
+          $setup = 'dist\SpotifyRS-Windows-x64-Setup.exe'
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS'
+          $app = "$env:LOCALAPPDATA\Programs\SpotifyRS"
+          function Invoke-Setup($path, $options) {
+            $p = Start-Process $path -ArgumentList $options -PassThru
+            if (-not $p.WaitForExit(120000)) { throw "$path did not finish" }
+            if ($p.ExitCode) { throw "$path failed with $($p.ExitCode)" }
+          }
+          Invoke-Setup $setup $silent
+          if (-not (Test-Path "$app\spotifyrs.exe") -or -not (Test-Path "$app\unins000.exe")) { throw 'Installation is incomplete' }
+          if (Get-Process spotifyrs -ErrorAction SilentlyContinue) { throw 'A silent install must not open the app' }
+          # Update over the installed copy the way the app does, then reopen it.
+          Set-Content "$app\spotifyrs.exe" 'old version'
+          Invoke-Setup $setup ($silent + '/RELAUNCH=1')
+          if ((Get-FileHash "$app\spotifyrs.exe").Hash -ne (Get-FileHash target\release\spotifyrs.exe).Hash) { throw 'The update did not replace the app' }
+          for ($i = 0; $i -lt 50 -and -not (Get-Process spotifyrs -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+          Get-Process spotifyrs | Stop-Process -Force
+          Start-Sleep 1
+          Invoke-Setup "$app\unins000.exe" $silent
+          for ($i = 0; $i -lt 50 -and (Test-Path "$app\spotifyrs.exe"); $i++) { Start-Sleep -Milliseconds 200 }
+          if (Test-Path "$app\spotifyrs.exe") { throw 'Uninstalling left the app behind' }
       - if: runner.os == 'Linux'
         run: |
           mkdir dist
@@ -62,6 +94,7 @@ jobs:
           path: outputs/SpotifyRS/dist/*
           if-no-files-found: error
   publish:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -78,11 +111,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage > SHA256SUMS.txt
+          sha256sum SpotifyRS-Windows-x64-Setup.exe SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage > SHA256SUMS.txt
           awk -v heading="## $TAG" '
             $0 == heading { selected = 1; next }
             selected && /^## / { exit }
             selected { print }
           ' ../CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
           test -s "$RUNNER_TEMP/release-notes.md"
-          gh release create "$TAG" --verify-tag --title "SpotifyRS $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage SHA256SUMS.txt
+          gh release create "$TAG" --verify-tag --title "SpotifyRS $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" SpotifyRS-Windows-x64-Setup.exe SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage SHA256SUMS.txt

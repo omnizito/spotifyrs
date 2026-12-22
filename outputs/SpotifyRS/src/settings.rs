@@ -14,7 +14,7 @@ pub enum Language {
     English,
 }
 
-#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub soloist_address: String,
@@ -23,6 +23,21 @@ pub struct Settings {
     pub remember_soloist_key: bool,
     pub auto_start_soloist: bool,
     pub language: Language,
+    pub automatic_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            soloist_address: String::new(),
+            soloist_executable: String::new(),
+            client_id: String::new(),
+            remember_soloist_key: false,
+            auto_start_soloist: false,
+            language: Language::default(),
+            automatic_updates: true,
+        }
+    }
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -100,6 +115,8 @@ mod tests {
         settings.remember_soloist_key = true;
         settings.auto_start_soloist = true;
         settings.language = Language::Portuguese;
+        assert!(settings.automatic_updates);
+        settings.automatic_updates = false;
         settings.save(&path).unwrap();
         assert!(Settings::load(&path) == settings);
         settings.auto_start_soloist = false;
@@ -115,6 +132,7 @@ mod tests {
         fs::write(&path, r#"{"soloist_address":"127.0.0.1:9191"}"#).unwrap();
         let settings = Settings::load(&path);
         assert_eq!(settings.language, Language::English);
+        assert!(settings.automatic_updates);
         assert_eq!(settings.soloist_address, "127.0.0.1:9191");
         fs::remove_file(path).unwrap();
     }

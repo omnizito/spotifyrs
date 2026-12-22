@@ -4,13 +4,13 @@
 
 Browse your Spotify library, choose what plays next, and control playback from a native desktop app for Windows and Linux. SpotifyRS is an independent, experimental project built with Rust and Slint. Its interface defaults to English and also supports European Portuguese.
 
-[Download for Windows x64](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Windows-x64.zip) · [Download the Linux AppImage](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Linux-x86_64.AppImage) · [Build from source](#build-from-source) · [Set up playback](#set-up-playback)
+[Download the Windows installer](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Windows-x64-Setup.exe) · [Windows portable ZIP](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Windows-x64.zip) · [Download the Linux AppImage](https://github.com/omnizito/spotifyrs/releases/latest/download/SpotifyRS-Linux-x86_64.AppImage) · [Build from source](#build-from-source) · [Set up playback](#set-up-playback)
 
 ![SpotifyRS in demo mode, showing the library, a featured playlist, sample tracks, the queue and playback controls.](outputs/SpotifyRS/screenshots/home-demo-en.jpg)
 
 ## Try it in a minute
 
-**Windows x64.** Extract the release ZIP and open `spotifyrs.exe`.
+**Windows x64.** Run the installer and open SpotifyRS from the Start menu. It doesn't need administrator rights. The installer isn't code-signed, so SmartScreen may ask you to confirm. To skip installing, extract the portable ZIP and open `spotifyrs.exe`.
 
 **Linux x86_64.** Download the AppImage, then run these commands in your download directory:
 
@@ -29,9 +29,15 @@ With catalogue access, click Shuffle once for regular shuffle, twice for **Smart
 
 Use **Repeat** to the right of **Next** to cycle through repeat all, repeat one and off. A green dot means repeat is on. The **1** inside the arrows means the current track will repeat. The queue button sits next to the volume slider.
 
+When you play a single song from search or a link, Spotify's players ignore repeat. SpotifyRS then restarts the song itself, so **Repeat** switches between repeat one and off, and the app must stay open.
+
 To change the language, open **Settings → App language**. SpotifyRS remembers your choice and shows the installed version under **Settings → About SpotifyRS**.
 
 The demo is silent and works without a Spotify account. To hear music, choose where you want it to play.
+
+## Updates
+
+Copies installed with the Windows installer and the Linux AppImage look for new releases when they open and every six hours. SpotifyRS downloads the update in the background, verifies its checksum, and installs it when you choose **Restart to update** or close the app. The portable ZIP and system packages show a link to the new version instead. Turn this off or check manually in **Settings → Updates**.
 
 ## Set up playback
 

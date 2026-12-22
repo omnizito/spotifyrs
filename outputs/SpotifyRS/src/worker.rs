@@ -57,9 +57,14 @@ pub enum Command {
     Stop,
 }
 
+/// Restart a repeated track this long before it ends, so the next one never starts.
+const REPEAT_MARGIN: Duration = Duration::from_millis(900);
+
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub smart: Option<SmartShuffle>,
+    /// Track that SpotifyRS repeats itself because the player cannot.
+    pub repeat_one: Option<String>,
     pub soloist: bool,
     pub connected: bool,
     pub demo: bool,
@@ -171,6 +176,75 @@ fn read_queue(
 }
 
 impl Snapshot {
+    fn show_volume(&mut self, volume: Option<u8>) {
+        if let Some(device) = self.playback.device.as_mut() {
+            device.volume_percent = volume;
+        }
+    }
+
+    /// Moment when the repeated track ends, estimated from the last update.
+    fn repeated_track_end(&self) -> Option<Instant> {
+        let uri = self.repeat_one.as_deref()?;
+        let item = self.playback.item.as_ref().filter(|item| item.uri == uri)?;
+        if !self.fresh || !self.playback.is_playing || !self.playback.can_seek() {
+            return None;
+        }
+        let left = item.duration_ms.saturating_sub(self.playback.progress_ms?);
+        Some(self.playback_updated_at? + Duration::from_millis(left))
+    }
+
+    fn repeat_wakeup(&self) -> Option<Instant> {
+        let restart = self.repeated_track_end()?.checked_sub(REPEAT_MARGIN)?;
+        // Confirm the position shortly before restarting, in case it was
+        // changed from another device since the last update.
+        let check = restart.checked_sub(Duration::from_secs(5))?;
+        Some(
+            if self.playback_updated_at? + Duration::from_secs(1) < check {
+                check
+            } else {
+                restart
+            },
+        )
+    }
+
+    fn restart_repeated_track(&mut self) -> Option<Command> {
+        let restart = self.repeated_track_end()?.checked_sub(REPEAT_MARGIN)?;
+        if Instant::now() < restart {
+            return None;
+        }
+        let command = Command::Seek {
+            uri: self.repeat_one.clone()?,
+            device_id: self.playback.device.as_ref()?.id.clone()?,
+            position_ms: 0,
+        };
+        self.playback.progress_ms = Some(0);
+        self.playback_updated_at = Some(Instant::now());
+        Some(command)
+    }
+
+    /// Stores confirmed playback. If the repeated track ended before it could
+    /// be restarted, returns the command that plays it again.
+    fn update_playback(&mut self, playback: Playback) -> Option<Command> {
+        let ended = self
+            .repeated_track_end()
+            .is_some_and(|end| Instant::now() >= end);
+        self.playback = playback;
+        self.playback_updated_at = Some(Instant::now());
+        let changed = match (&self.repeat_one, &self.playback.item) {
+            (Some(uri), Some(item)) => *uri != item.uri,
+            _ => false,
+        };
+        if !changed {
+            return None;
+        }
+        if ended {
+            self.repeat_one.clone().map(Command::PlayTrack)
+        } else {
+            self.repeat_one = None;
+            None
+        }
+    }
+
     fn sync_smart(&mut self) {
         if self.playback.shuffle_state != Some(true)
             || !self.playback.can_shuffle()
@@ -298,6 +372,7 @@ pub fn run(
     let mut suspended = false;
     let mut failures = 0u32;
     let mut demo_updated_at = Instant::now();
+    let mut deferred = None;
     loop {
         let polling = (soloist.is_some() || (api.is_some() && !state.soloist)) && !suspended;
         let demo_remaining = state
@@ -315,16 +390,35 @@ pub fn run(
         let wait = if let Some(remaining) = demo_remaining {
             remaining
         } else if polling {
-            next_poll.saturating_duration_since(Instant::now())
+            state
+                .repeat_wakeup()
+                .map_or(next_poll, |at| at.min(next_poll))
+                .saturating_duration_since(Instant::now())
         } else {
             Duration::from_secs(3600)
         };
-        let mut command = match receiver.recv_timeout(wait) {
+        let received = deferred
+            .take()
+            .map_or_else(|| receiver.recv_timeout(wait), Ok);
+        let mut command = match received {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) if polling || demo_remaining.is_some() => Command::Poll,
             Err(RecvTimeoutError::Timeout) => continue,
         };
+        // While the slider moves, only its latest position matters.
+        while deferred.is_none() && matches!(command, Command::SetVolume(_)) {
+            match receiver.try_recv() {
+                Ok(next @ Command::SetVolume(_)) => command = next,
+                Ok(next) => deferred = Some(next),
+                Err(_) => break,
+            }
+        }
+        if polling && matches!(command, Command::Poll) {
+            if let Some(restart) = state.restart_repeated_track() {
+                command = restart;
+            }
+        }
         let mut launch_note = None;
         if let Command::StartSoloist {
             address,
@@ -625,6 +719,23 @@ pub fn run(
                 emit(state.clone());
                 continue;
             }
+            Command::Next | Command::Previous => state.repeat_one = None,
+            Command::PlayTrack(input) if model::track_uri(input) != state.repeat_one => {
+                state.repeat_one = None;
+            }
+            Command::CycleRepeat
+                if state.repeat_one.is_some()
+                    || (state.fresh && !state.demo && state.playback.needs_local_repeat()) =>
+            {
+                state.repeat_one = if state.repeat_one.is_some() {
+                    None
+                } else {
+                    state.playback.item.as_ref().map(|item| item.uri.clone())
+                };
+                state.busy = false;
+                emit(state.clone());
+                continue;
+            }
             Command::SmartShuffle => {
                 if state.fresh
                     && state.playback.shuffle_state == Some(true)
@@ -776,6 +887,10 @@ pub fn run(
                 }),
             _ => None,
         };
+        let volume_change = match command {
+            Command::SetVolume(volume) => Some(volume.min(100)),
+            _ => None,
+        };
         if let Some(addr) = soloist {
             if matches!(command, Command::Logout | Command::Demo | Command::Login(_)) {
                 soloist = None;
@@ -823,6 +938,12 @@ pub fn run(
                     });
                 if let Some(result) = sent {
                     match result {
+                        Ok(_) if volume_change.is_some() => {
+                            state.show_volume(volume_change);
+                            if !state.busy {
+                                next_poll = Instant::now() + Duration::from_millis(650);
+                            }
+                        }
                         Ok(_) => {
                             state.status =
                                 "Pedido enviado ao Soloist. A atualizar a reprodução…".into();
@@ -844,8 +965,8 @@ pub fn run(
                     Ok(value) => {
                         state.connected = true;
                         state.fresh = true;
-                        state.playback = crate::soloist::playback(&value);
-                        state.playback_updated_at = Some(Instant::now());
+                        deferred =
+                            deferred.or(state.update_playback(crate::soloist::playback(&value)));
                         state.devices = state.playback.device.clone().into_iter().collect();
                         state.status = "Soloist ligado · reprodução local neste computador".into();
                         if std::mem::take(&mut activate_when_paired)
@@ -1015,11 +1136,6 @@ pub fn run(
                         state.playback.shuffle_state = Some(enabled);
                     }
                 }
-                Command::SetVolume(volume) => {
-                    if let Some(device) = state.playback.device.as_mut() {
-                        device.volume_percent = Some(volume.min(100));
-                    }
-                }
                 _ => {}
             },
             Command::Refresh | Command::Poll if api.is_some() => {
@@ -1096,7 +1212,6 @@ pub fn run(
                         .filter(|_| device.adjustable_volume().is_some())
                     {
                         result = api.set_volume(id, volume);
-                        confirm_change = true;
                     }
                 }
             }
@@ -1116,8 +1231,7 @@ pub fn run(
         if result.is_ok() && fetch_playback {
             if let Some(ref mut api) = api {
                 result = api.playback().map(|playback| {
-                    state.playback = playback;
-                    state.playback_updated_at = Some(Instant::now());
+                    deferred = deferred.take().or(state.update_playback(playback));
                     state.fresh = true;
                     state.status = if state.playback.device.is_some() {
                         "Ligado ao Spotify · áudio no dispositivo selecionado"
@@ -1132,6 +1246,14 @@ pub fn run(
             }
         }
         let succeeded = result.is_ok();
+        if succeeded && volume_change.is_some() {
+            state.show_volume(volume_change);
+            if !state.busy {
+                next_poll = next_poll.min(Instant::now() + Duration::from_secs(2));
+            }
+            emit(state.clone());
+            continue;
+        }
         if let Err(error) = result {
             state.status = error.to_string();
             state.fresh = false;
@@ -1446,6 +1568,160 @@ mod tests {
         }
         tx.send(Command::Stop).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn sliding_the_volume_sends_the_latest_value_and_keeps_controls_available() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (requests, received) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            while let Ok((stream, _)) = listener.accept() {
+                let mut socket = tungstenite::accept(stream).unwrap();
+                let request: Value =
+                    serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                let command = request["command"].clone();
+                let reply = if command == "get_state" {
+                    json!({"type":"playback_state", "is_active":true, "volume":20})
+                } else {
+                    // Slow enough for the next positions to queue up.
+                    std::thread::sleep(Duration::from_millis(200));
+                    json!({"type":"command_result", "command":command})
+                };
+                let last = request["volume"] == 60;
+                requests.send(request).unwrap();
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .unwrap();
+                if last {
+                    break;
+                }
+            }
+        });
+        let (tx, rx) = mpsc::sync_channel(8);
+        let (events, updates) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run(rx, Arc::new(AtomicBool::new(false)), |state| {
+                let _ = events.send(state);
+            })
+        });
+        tx.send(Command::Soloist {
+            address,
+            activate: false,
+        })
+        .unwrap();
+        let connected = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(connected.playback.device.unwrap().volume_percent, Some(20));
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        tx.send(Command::SetVolume(30)).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        for volume in [40, 50, 60] {
+            tx.send(Command::SetVolume(volume)).unwrap();
+        }
+        for volume in [30, 60] {
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(5)).unwrap()["volume"],
+                volume
+            );
+            let state = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!state.busy);
+            assert_eq!(state.playback.device.unwrap().volume_percent, Some(volume));
+        }
+        tx.send(Command::Stop).unwrap();
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn repeats_a_single_track_when_soloist_ignores_repeat() {
+        const URI: &str = "spotify:track:0123456789abcdefghijkl";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (requests, received) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            // The track is three seconds long and one second in.
+            let mut started = Instant::now() - Duration::from_secs(1);
+            loop {
+                let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+                let request: Value =
+                    serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                let command = request["command"].clone();
+                let reply = if command == "get_state" {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis() as u64;
+                    json!({
+                        "type":"playback_state", "status":"playing", "is_active":true,
+                        "options":{"shuffle":false,"repeat":"off"},
+                        "item":{"uri":URI,"decorations":{"playback":{"duration_ms":3000}}},
+                        "position":{"position_ms":started.elapsed().as_millis() as u64,"timestamp_ms":now,"speed":1},
+                        "available_actions":{"pause":{},"seek":{},"skip_next":{},"skip_prev":{}}
+                    })
+                } else {
+                    started = Instant::now();
+                    json!({"type":"command_result", "command":command})
+                };
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .unwrap();
+                if command != "get_state" {
+                    let _ = requests.send(request);
+                    return;
+                }
+            }
+        });
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (events, updates) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run(rx, Arc::new(AtomicBool::new(false)), |state| {
+                let _ = events.send(state);
+            })
+        });
+        let snapshot = || updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        tx.send(Command::Soloist {
+            address,
+            activate: false,
+        })
+        .unwrap();
+        assert!(snapshot().playback.needs_local_repeat());
+        for expected in [Some(URI), None, Some(URI)] {
+            tx.send(Command::CycleRepeat).unwrap();
+            assert_eq!(snapshot().repeat_one.as_deref(), expected);
+        }
+        let request = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            request,
+            json!({"type":"command","command":"seek","position_ms":0})
+        );
+        assert_eq!(snapshot().repeat_one.as_deref(), Some(URI));
+        tx.send(Command::Stop).unwrap();
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_repeated_track_plays_again_only_if_it_ended_by_itself() {
+        let playback = |uri: &str, progress_ms: u64| {
+            crate::soloist::playback(&json!({
+                "status":"playing", "is_active":true,
+                "item":{"uri":uri,"decorations":{"playback":{"duration_ms":60_000}}},
+                "position":{"position_ms":progress_ms},
+                "available_actions":{"seek":{}}
+            }))
+        };
+        for (progress_ms, replayed) in [(60_000, true), (1_000, false)] {
+            let mut state = Snapshot {
+                fresh: true,
+                repeat_one: Some("spotify:track:a".into()),
+                ..Default::default()
+            };
+            state.playback = playback("spotify:track:a", progress_ms);
+            state.playback_updated_at = Some(Instant::now());
+            let command = state.update_playback(playback("spotify:track:b", 0));
+            assert_eq!(matches!(command, Some(Command::PlayTrack(_))), replayed);
+            assert_eq!(state.repeat_one.is_some(), replayed);
+        }
     }
 
     #[test]

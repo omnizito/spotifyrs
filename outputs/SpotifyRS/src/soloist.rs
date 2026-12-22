@@ -205,6 +205,12 @@ pub fn playback(v: &Value) -> Playback {
             .disallows
             .insert(local.into(), v["available_actions"].get(remote).is_none());
     }
+    // Soloist acknowledges repeat commands even when the context ignores them.
+    if v["available_actions"].is_object() && v["available_actions"].get("set_repeat").is_none() {
+        for action in ["toggling_repeat_context", "toggling_repeat_track"] {
+            p.actions.disallows.insert(action.into(), true);
+        }
+    }
     p
 }
 

@@ -197,6 +197,15 @@ impl Playback {
         }
     }
 
+    /// Some players ignore the repeat commands while a single track is playing.
+    /// SpotifyRS can still repeat that track by seeking back to its start.
+    pub fn needs_local_repeat(&self) -> bool {
+        self.next_repeat().is_none()
+            && !self.permits("toggling_repeat_context")
+            && !self.permits("toggling_repeat_track")
+            && self.can_seek()
+    }
+
     pub fn can_shuffle(&self) -> bool {
         self.shuffle_state.is_some()
             && self.permits("toggling_shuffle")

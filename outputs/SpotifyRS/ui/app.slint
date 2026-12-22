@@ -268,6 +268,7 @@ component PlayerSlider inherits FocusScope {
     private property <float> fraction: root.maximum > 0 ? clamp(root.displayed-value / root.maximum, 0, 1) : 0;
     pure callback format-value(int) -> string;
     callback commit(int);
+    callback slide(int);
     height: 22px; horizontal-stretch: 1;
     accessible-role: slider;
     accessible-label: root.label;
@@ -313,11 +314,17 @@ component PlayerSlider inherits FocusScope {
                 root.drag-uri = root.uri;
                 root.drag-device = root.device;
                 root.dragging = true;
+                root.slide(root.pointed-value);
             } else if event.kind == PointerEventKind.up {
                 if root.dragging && root.drag-uri == root.uri && root.drag-device == root.device && root.enabled {
                     root.commit(root.pointed-value);
                 }
                 root.dragging = false;
+            }
+        }
+        moved => {
+            if root.dragging && root.drag-uri == root.uri && root.drag-device == root.device && root.enabled {
+                root.slide(root.pointed-value);
             }
         }
     }
@@ -403,6 +410,8 @@ component TrackList inherits ListView {
     }
 }
 
+export enum UpdateStatus { idle, checking, current, available, ready, failed }
+
 export component AppWindow inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
     title: "SpotifyRS";
@@ -427,6 +436,18 @@ export component AppWindow inherits Window {
     in-out property <string> soloist-key;
     in-out property <bool> remember-soloist-key;
     in-out property <bool> auto-start-soloist;
+    in-out property <bool> automatic-updates: true;
+    in property <UpdateStatus> update-status;
+    in property <string> update-version;
+    callback check-updates();
+    callback apply-update();
+    private property <bool> update-offered: root.update-status == UpdateStatus.ready || root.update-status == UpdateStatus.available;
+    private property <string> update-action: root.update-status == UpdateStatus.ready ?
+        Language.text("Reiniciar e atualizar", "Restart to update") : Language.text("Transferir versão ", "Get version ") + root.update-version;
+    Timer {
+        interval: 21600s; running: root.automatic-updates && !root.demo;
+        triggered => { root.check-updates(); }
+    }
     in property <bool> soloist-launch-supported;
     in-out property <int> selected-device: -1;
     in-out property <int> elapsed-ms;
@@ -518,16 +539,35 @@ export component AppWindow inherits Window {
     in property <string> volume-device;
     private property <int> volume-draft: 0;
     private property <int> queued-volume: -1;
-    private property <bool> volume-pending;
-    changed volume => { if !root.volume-pending { root.volume-draft = max(0, root.volume); } }
+    private property <int> sent-volume: -1;
+    // Holds the chosen value until the player has had time to confirm it.
+    private property <bool> volume-held;
+    changed volume => { if !root.volume-held { root.volume-draft = max(0, root.volume); } }
+    volume-throttle := Timer {
+        interval: root.soloist || root.demo ? 80ms : 350ms; running: false;
+        triggered => {
+            if root.queued-volume < 0 { self.stop(); } else { root.send-queued-volume(); }
+        }
+    }
+    volume-settle := Timer {
+        interval: 2500ms; running: false;
+        triggered => {
+            if root.queued-volume < 0 {
+                self.stop();
+                root.volume-held = false;
+                root.sent-volume = -1;
+                root.volume-draft = max(0, root.volume);
+            }
+        }
+    }
     changed volume-device => {
         root.queued-volume = -1;
+        root.sent-volume = -1;
+        root.volume-held = false;
         root.volume-draft = max(0, root.volume);
     }
     changed busy => {
         if !root.busy {
-            root.volume-pending = false;
-            root.send-queued-volume();
             if root.queue-dirty { root.refresh-queue(); }
         }
     }
@@ -567,7 +607,7 @@ export component AppWindow inherits Window {
     callback toggle();
     callback next();
     callback previous();
-    callback set-volume(int);
+    callback set-volume(int) -> bool;
     callback transfer(int);
     callback open-spotify();
     callback open-dashboard();
@@ -603,18 +643,22 @@ export component AppWindow inherits Window {
     function commit-volume(value: int) {
         root.queued-volume = clamp(value, 0, 100);
         root.volume-draft = root.queued-volume;
-        root.send-queued-volume();
+        root.volume-held = true;
+        volume-settle.restart();
+        if !volume-throttle.running {
+            root.send-queued-volume();
+            volume-throttle.start();
+        }
     }
 
     function send-queued-volume() {
-        if root.busy { return; }
         let percent = root.queued-volume;
-        root.queued-volume = -1;
-        if root.fresh && root.volume >= 0 && percent >= 0 && percent != root.volume {
-            root.volume-pending = true;
-            root.set-volume(percent);
-        } else {
-            root.volume-draft = max(0, root.volume);
+        let current = root.sent-volume >= 0 ? root.sent-volume : root.volume;
+        if !root.fresh || root.volume < 0 || percent == current {
+            root.queued-volume = -1;
+        } else if percent >= 0 && root.set-volume(percent) {
+            root.sent-volume = percent;
+            root.queued-volume = -1;
         }
     }
 
@@ -767,6 +811,11 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { height: 1px; background: Theme.line; }
+                    if root.update-offered: Action {
+                        label: root.update-action; primary: true; flat: true;
+                        symbol: "M12 4 V15 M7 10 L12 15 L17 10 M5 20 H19";
+                        clicked => { root.apply-update(); }
+                    }
                     Action { label: Language.text("Ligações", "Connections"); symbol: "M6 3 V8 M12 3 V8 M4 8 H14 V11 Q14 16 9 16 Q4 16 4 11 Z M9 16 V18 Q9 21 13 21 H16 Q20 21 20 17 V13"; flat: true; selected: root.page == 2; clicked => { root.connections(root.connected && !root.soloist); } }
                     Action {
                         label: Language.text("Definições", "Settings");
@@ -1030,6 +1079,37 @@ export component AppWindow inherits Window {
                                 Text { text: Language.text("Versão ", "Version ") + root.app-version; color: Theme.secondary; }
                             }
                             Button { text: Language.text("Sobre o SpotifyRS", "About SpotifyRS"); clicked => { about.show(); } }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 11px; background: Theme.panel;
+                        VerticalLayout {
+                            padding: 20px; spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1; spacing: 3px;
+                                    Text { text: Language.text("Atualizações", "Updates"); color: Theme.text; font-size: 16px; font-weight: 700; }
+                                    Text {
+                                        color: Theme.secondary; wrap: word-wrap;
+                                        text: root.update-status == UpdateStatus.checking ? Language.text("A procurar atualizações…", "Checking for updates…") :
+                                            root.update-status == UpdateStatus.current ? Language.text("Tens a versão mais recente.", "You have the latest version.") :
+                                            root.update-status == UpdateStatus.available ? Language.text("Está disponível a versão ", "A new version is available: ") + root.update-version + "." :
+                                            root.update-status == UpdateStatus.ready ? Language.text("Pronta a instalar ao reiniciar ou fechar a aplicação: ", "Installs when you restart or close the app: ") + root.update-version + "." :
+                                            root.update-status == UpdateStatus.failed ? Language.text("Não foi possível procurar ou transferir a atualização.", "Could not check for or download the update.") :
+                                            Language.text("Ainda não foram procuradas atualizações.", "Not checked yet.");
+                                    }
+                                }
+                                Button {
+                                    text: root.update-offered ? root.update-action : Language.text("Procurar atualizações", "Check for updates");
+                                    primary: root.update-offered; enabled: root.update-status != UpdateStatus.checking;
+                                    clicked => { if root.update-offered { root.apply-update(); } else { root.check-updates(); } }
+                                }
+                            }
+                            CheckBox {
+                                text: Language.text("Procurar e instalar atualizações automaticamente", "Check for and install updates automatically");
+                                checked <=> root.automatic-updates;
+                            }
                         }
                     }
                     Rectangle { vertical-stretch: 1; }
@@ -1296,8 +1376,9 @@ export component AppWindow inherits Window {
                         PlayerSlider {
                             label: "Volume"; maximum: 100; step-size: 1; value: root.volume-draft;
                             device: root.volume-device;
-                            enabled: root.volume >= 0 && root.fresh && (!root.busy || root.volume-pending);
+                            enabled: root.volume >= 0 && root.fresh;
                             format-value(percent) => { return percent + "%"; }
+                            slide(percent) => { root.commit-volume(percent); }
                             commit(percent) => { root.commit-volume(percent); }
                         }
                         Text {
