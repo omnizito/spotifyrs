@@ -10,6 +10,11 @@ export struct TrackRow {
     length: string,
 }
 
+export struct HistoryPlaylistRow {
+    id: string,
+    name: string,
+}
+
 export struct PlaylistRow {
     id: string,
     title: string,
@@ -470,6 +475,11 @@ export component AppWindow inherits Window {
     in property <bool> more-collection-tracks;
     in property <[TrackRow]> collection-tracks;
     in property <[TrackRow]> saved-preview;
+    in property <[TrackRow]> history-tracks;
+    in property <[HistoryPlaylistRow]> history-playlists;
+    in property <bool> history-save-failed;
+    private property <bool> history-playlist-tab;
+    private property <bool> confirm-clear-history;
     private property <string> selected-collection;
     private property <string> selected-title;
     private property <bool> search-view;
@@ -600,6 +610,8 @@ export component AppWindow inherits Window {
     callback cancel-auth();
     callback search(string);
     callback load-queue();
+    callback clear-history();
+    callback load-history-covers();
     callback play-track(string);
     callback demo-start();
     callback logout();
@@ -619,7 +631,11 @@ export component AppWindow inherits Window {
         root.page = 2;
     }
 
-    changed page => { if !root.docked { root.queue-open = false; } }
+    changed page => {
+        if !root.docked { root.queue-open = false; }
+        root.confirm-clear-history = false;
+        if root.page == 5 { root.load-history-covers(); }
+    }
 
     function show-collection(id: string, title: string) {
         root.selected-collection = id;
@@ -764,6 +780,12 @@ export component AppWindow inherits Window {
                             }
                         }
                         Text { text: Language.text("A tua biblioteca", "Your Library"); font-weight: 750; color: white; font-size: 16px; vertical-alignment: center; }
+                    }
+                    Action {
+                        label: Language.text("Histórico", "History");
+                        symbol: "M3 11 A9 9 0 1 1 6 19 M3 5 V11 H9 M12 7 V12 L16 14";
+                        flat: true; selected: root.page == 5;
+                        clicked => { root.page = 5; }
                     }
                     if root.demo || root.library-ready || root.guest: Action {
                         label: Language.text("Faixas guardadas", "Saved tracks"); symbol: "M12 21 L4 13 Q-1 4 7 4 Q10 4 12 7 Q14 4 17 4 Q25 4 20 13 Z"; flat: true; selected: root.page == 3 && root.selected-collection == "saved"; enabled: !root.busy;
@@ -1051,6 +1073,88 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if root.page == 5: VerticalLayout {
+                    vertical-stretch: 1; spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: Language.text("Histórico local", "Local history");
+                            color: Theme.text; font-size: 30px; font-weight: 800;
+                            vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        if !root.confirm-clear-history && (root.history-tracks.length > 0 || root.history-playlists.length > 0): Button {
+                            text: Language.text("Limpar histórico", "Clear history"); enabled: !root.busy;
+                            clicked => { root.confirm-clear-history = true; }
+                        }
+                    }
+                    if root.confirm-clear-history: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: Language.text("Apagar todas as faixas e playlists do histórico deste computador?", "Delete all tracks and playlists from this computer’s history?");
+                            color: Theme.secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: Language.text("Cancelar", "Cancel");
+                            clicked => { root.confirm-clear-history = false; }
+                        }
+                        Button {
+                            text: Language.text("Apagar", "Delete"); enabled: !root.busy;
+                            clicked => { root.confirm-clear-history = false; root.clear-history(); }
+                        }
+                    }
+                    if root.history-save-failed: Text {
+                        text: Language.text("Não foi possível guardar a alteração ao histórico neste computador.", "Could not save the history change on this computer.");
+                        color: Theme.secondary; wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        Button {
+                            text: Language.text("Faixas", "Tracks"); primary: !root.history-playlist-tab;
+                            clicked => { root.history-playlist-tab = false; }
+                        }
+                        Button {
+                            text: "Playlists"; primary: root.history-playlist-tab;
+                            clicked => { root.history-playlist-tab = true; }
+                        }
+                    }
+                    if !root.history-playlist-tab && root.history-tracks.length == 0: Text {
+                        text: Language.text("As faixas que ouvires com o SpotifyRS aparecem aqui.", "Tracks you play with SpotifyRS appear here.");
+                        color: Theme.secondary; wrap: word-wrap;
+                    }
+                    if !root.history-playlist-tab && root.history-tracks.length > 0: TrackList {
+                        tracks: root.history-tracks; current: root.track-uri;
+                        ready: root.connected && !root.demo && !root.busy;
+                        spotify-links: true;
+                        choose(uri) => { root.play-track(uri); }
+                        source-link(uri) => { root.open-content("track", uri); }
+                        vertical-stretch: 1;
+                    }
+                    if root.history-playlist-tab && root.history-playlists.length == 0: Text {
+                        text: Language.text("As playlists aparecem aqui quando o leitor as identifica durante a reprodução.", "Playlists appear here when the player identifies them during playback.");
+                        color: Theme.secondary; wrap: word-wrap;
+                    }
+                    if root.history-playlist-tab && root.history-playlists.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for playlist in root.history-playlists: HorizontalLayout {
+                            height: 48px; spacing: 12px; padding-left: 12px; padding-right: 10px;
+                            Text {
+                                text: playlist.name == "" ? "Playlist · " + playlist.id : playlist.name;
+                                color: Theme.text; font-weight: 650; overflow: elide;
+                                vertical-alignment: center; horizontal-stretch: 1;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: Language.text("Abrir no Spotify", "Open in Spotify");
+                                    clicked => { root.open-content("collection", playlist.id); }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { min-height: 0px; vertical-stretch: root.history-playlist-tab ?
+                        (root.history-playlists.length == 0 ? 1 : 0) : (root.history-tracks.length == 0 ? 1 : 0); }
+                }
+
                 if root.page == 4: VerticalLayout {
                     vertical-stretch: 1; spacing: 14px;
                     Text { text: Language.text("Definições", "Settings"); color: Theme.text; font-size: 30px; font-weight: 750; }
@@ -1249,7 +1353,7 @@ export component AppWindow inherits Window {
                         height: min(266px, root.height * 0.30); clip: true; border-radius: 9px;
                         Image {
                             source: root.track-art.width > 0 ? root.track-art : Artwork.cover(root.track-demo-tone);
-                            width: 100%; height: 100%; image-fit: cover;
+                            width: 100%; height: 100%; image-fit: contain;
                         }
                     }
                     if root.track-uri != "": VerticalLayout {

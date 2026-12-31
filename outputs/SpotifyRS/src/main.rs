@@ -2,6 +2,7 @@
 
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use spotifyrs::{
+    history,
     library::{self, Library, PAGE_SIZE},
     model,
     settings::{self, Language, Settings},
@@ -11,6 +12,7 @@ use spotifyrs::{
 };
 use std::{
     cell::Cell,
+    collections::HashMap,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,7 +33,13 @@ fn dispatch(ui: &slint::Weak<AppWindow>, tx: &SyncSender<Command>, command: Comm
     }
 }
 
-fn render(ui: &AppWindow, state: Snapshot, library_changed: bool, playlists_changed: bool) {
+fn render(
+    ui: &AppWindow,
+    state: Snapshot,
+    library_changed: bool,
+    playlists_changed: bool,
+    history_changed: bool,
+) {
     if (ui.get_page() == 2
         && ((state.connected && !ui.get_connected())
             || (state.library.ready && !ui.get_library_ready())))
@@ -49,12 +57,32 @@ fn render(ui: &AppWindow, state: Snapshot, library_changed: bool, playlists_chan
     if library_changed {
         render_library(ui, &state.library, playlists_changed);
     }
+    if history_changed {
+        if let Some(tracks) = changed_tracks(
+            &ui.get_history_tracks(),
+            &state.history.tracks,
+            ui.get_page() == 5,
+        ) {
+            ui.set_history_tracks(tracks);
+        }
+        let playlists: Vec<_> = state
+            .history
+            .playlists
+            .iter()
+            .map(|playlist| HistoryPlaylistRow {
+                id: playlist.id.as_str().into(),
+                name: playlist.name.as_deref().unwrap_or_default().into(),
+            })
+            .collect();
+        ui.set_history_playlists(ModelRc::from(Rc::new(VecModel::from(playlists))));
+        ui.set_history_save_failed(state.history.save_failed);
+    }
     ui.set_search_note(state.search_note.into());
     ui.set_queue_note(state.queue_note.into());
-    if let Some(tracks) = changed_tracks(&ui.get_tracks(), &state.results) {
+    if let Some(tracks) = changed_tracks(&ui.get_tracks(), &state.results, true) {
         ui.set_tracks(tracks);
     }
-    if let Some(queue) = changed_tracks(&ui.get_queue(), &state.queue) {
+    if let Some(queue) = changed_tracks(&ui.get_queue(), &state.queue, true) {
         ui.set_queue(queue);
     }
     let p = &state.playback;
@@ -181,13 +209,16 @@ fn render(ui: &AppWindow, state: Snapshot, library_changed: bool, playlists_chan
         .as_ref()
         .map_or_else(slint::SharedString::default, |item| {
             if item.artwork_url().is_empty() && !item.uri.is_empty() {
-                track_art::known_url(ui, &item.uri)
+                let known = track_art::known_url(ui, &item.uri);
+                track_art::key(&item.uri, known.as_str())
             } else {
-                item.artwork_url().into()
+                track_art::key(&item.uri, item.artwork_url())
             }
         });
-    ui.set_track_art(track_art::image(art_url.as_str()));
-    ui.set_track_art_url(art_url);
+    if ui.get_track_art_url() != art_url || ui.get_track_art().size().width == 0 {
+        ui.set_track_art(track_art::image(art_url.as_str()));
+        ui.set_track_art_url(art_url);
+    }
     ui.set_track_demo_tone(p.item.as_ref().map_or(-1, |item| demo_tone(&item.uri)));
     ui.set_busy(state.busy);
 }
@@ -232,10 +263,10 @@ fn render_library(ui: &AppWindow, library: &Library, playlists_changed: bool) {
         ))));
         ui.set_playlists(ModelRc::from(Rc::new(VecModel::from(rows))));
     }
-    if let Some(tracks) = changed_tracks(&ui.get_saved_preview(), &library.saved_preview) {
+    if let Some(tracks) = changed_tracks(&ui.get_saved_preview(), &library.saved_preview, true) {
         ui.set_saved_preview(tracks);
     }
-    if let Some(tracks) = changed_tracks(&ui.get_collection_tracks(), &library.tracks) {
+    if let Some(tracks) = changed_tracks(&ui.get_collection_tracks(), &library.tracks, true) {
         ui.set_collection_tracks(tracks);
     }
 }
@@ -249,21 +280,36 @@ fn demo_tone(uri: &str) -> i32 {
 fn changed_tracks(
     existing: &ModelRc<TrackRow>,
     items: &[model::Item],
+    load_art: bool,
 ) -> Option<ModelRc<TrackRow>> {
+    let artwork: HashMap<_, _> = existing
+        .iter()
+        .filter(|row| row.art.size().width > 0)
+        .map(|row| (row.art_url, row.art))
+        .collect();
     let rows: Vec<_> = items
         .iter()
-        .map(|item| TrackRow {
-            art: track_art::image(item.artwork_url()),
-            art_url: item.artwork_url().into(),
-            demo_tone: demo_tone(&item.uri),
-            uri: item.uri.as_str().into(),
-            title: item.name.as_str().into(),
-            artist: item.artist_line().into(),
-            length: if item.duration_ms == 0 {
-                "—".into()
-            } else {
-                model::clock(item.duration_ms).into()
-            },
+        .map(|item| {
+            let art_url = track_art::key(&item.uri, item.artwork_url());
+            TrackRow {
+                art: artwork.get(&art_url).cloned().unwrap_or_else(|| {
+                    if load_art {
+                        track_art::image(art_url.as_str())
+                    } else {
+                        Image::default()
+                    }
+                }),
+                art_url,
+                demo_tone: demo_tone(&item.uri),
+                uri: item.uri.as_str().into(),
+                title: item.name.as_str().into(),
+                artist: item.artist_line().into(),
+                length: if item.duration_ms == 0 {
+                    "—".into()
+                } else {
+                    model::clock(item.duration_ms).into()
+                },
+            }
         })
         .collect();
     if existing.row_count() == rows.len()
@@ -330,13 +376,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     track_art::start(&ui)?;
+    let history_ui = ui.as_weak();
+    ui.on_load_history_covers(move || {
+        if let Some(ui) = history_ui.upgrade() {
+            track_art::retry_rows(&ui.get_history_tracks());
+        }
+    });
+    let artwork_timer = slint::Timer::default();
+    let artwork_ui = ui.as_weak();
+    artwork_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_secs(30),
+        move || {
+            if let Some(ui) = artwork_ui.upgrade() {
+                track_art::retry_missing(&ui);
+            }
+        },
+    );
     ui.set_demo_preview(ModelRc::from(Rc::new(VecModel::from(playlist_rows(
         &library::demo(),
     )))));
     let demo_tracks: Vec<_> = (0..model::DEMO_TRACKS.len())
         .map(model::demo_track)
         .collect();
-    if let Some(rows) = changed_tracks(&ModelRc::default(), &demo_tracks) {
+    if let Some(rows) = changed_tracks(&ModelRc::default(), &demo_tracks, false) {
         ui.set_demo_songs(rows);
     }
     #[cfg(target_os = "linux")]
@@ -382,13 +445,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("spotify-api".into())
         .spawn(move || {
             let mut previous_library = Arc::new(Library::default());
-            worker::run(rx, worker_cancel, move |state| {
+            let mut previous_history = Arc::new(history::Entries::default());
+            worker::run(rx, worker_cancel, history::path(), move |state| {
                 let library_changed = !Arc::ptr_eq(&previous_library, &state.library);
                 let playlists_changed =
                     !Arc::ptr_eq(&previous_library.playlists, &state.library.playlists);
                 previous_library = state.library.clone();
+                let history_changed = !Arc::ptr_eq(&previous_history, &state.history);
+                previous_history = state.history.clone();
                 let _ = worker_ui.upgrade_in_event_loop(move |ui| {
-                    render(&ui, state, library_changed, playlists_changed)
+                    render(
+                        &ui,
+                        state,
+                        library_changed,
+                        playlists_changed,
+                        history_changed,
+                    )
                 });
             });
         })?;
@@ -524,6 +596,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bind!(on_demo_start, Command::Demo);
     bind!(on_forget_authorization, Command::ForgetAuthorization);
     bind!(on_load_queue, Command::LoadQueue);
+    bind!(on_clear_history, Command::ClearHistory);
     ui.on_format_position(|ms| model::clock(ms.max(0) as u64).into());
     {
         let (weak, tx) = (ui.as_weak(), tx.clone());

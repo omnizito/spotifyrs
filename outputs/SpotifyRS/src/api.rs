@@ -311,14 +311,18 @@ impl SpotifyApi {
         }
         let response = client
             .get(url)
-            .timeout(Duration::from_millis(900))
+            .timeout(Duration::from_secs(5))
             .send()
             .ok()?
             .error_for_status()
             .ok()?;
+        const MAX_COVER_BYTES: u64 = 2 * 1024 * 1024;
         let mut data = Vec::new();
-        response.take(524_289).read_to_end(&mut data).ok()?;
-        if data.len() > 524_288 {
+        response
+            .take(MAX_COVER_BYTES + 1)
+            .read_to_end(&mut data)
+            .ok()?;
+        if data.len() as u64 > MAX_COVER_BYTES {
             return None;
         }
         let mut reader = image::ImageReader::new(Cursor::new(data))
@@ -329,12 +333,40 @@ impl SpotifyApi {
         limits.max_image_height = Some(1200);
         limits.max_alloc = Some(12 * 1024 * 1024);
         reader.limits(limits);
-        let image = reader.decode().ok()?.thumbnail(200, 200).into_rgba8();
+        let image = reader.decode().ok()?;
+        let image = if image.width().max(image.height()) > 640 {
+            image.resize(640, 640, image::imageops::FilterType::Lanczos3)
+        } else {
+            image
+        }
+        .into_rgba8();
         Some(Cover {
             width: image.width(),
             height: image.height(),
             pixels: image.into_raw(),
         })
+    }
+
+    pub fn track_cover(client: &Client, uri: &str) -> Option<Cover> {
+        let uri = track_uri(uri)?;
+        let track = format!(
+            "https://open.spotify.com/track/{}",
+            &uri["spotify:track:".len()..]
+        );
+        let response = client
+            .get("https://open.spotify.com/oembed")
+            .query(&[("url", track)])
+            .timeout(Duration::from_secs(5))
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        #[derive(Deserialize)]
+        struct Thumbnail {
+            thumbnail_url: String,
+        }
+        let thumbnail: Thumbnail = serde_json::from_reader(response.take(128 * 1024)).ok()?;
+        Self::cover(client, &thumbnail.thumbnail_url)
     }
 
     pub fn search_tracks(&mut self, query: &str) -> Result<Vec<Item>, ApiError> {

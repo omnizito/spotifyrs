@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub const DEMO_TRACKS: [(&str, &str, u64); 6] = [
@@ -32,24 +32,24 @@ impl Device {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Artist {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Album {
     #[serde(default)]
-    images: Vec<AlbumImage>,
+    pub(crate) images: Vec<AlbumImage>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-struct AlbumImage {
-    url: String,
-    width: Option<u32>,
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct AlbumImage {
+    pub(crate) url: String,
+    pub(crate) width: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Item {
     #[serde(default)]
     pub uri: String,
@@ -69,7 +69,8 @@ impl Item {
         self.album
             .iter()
             .flat_map(|album| &album.images)
-            .min_by_key(|image| image.width.unwrap_or(300).abs_diff(160))
+            .filter(|image| !image.url.is_empty())
+            .min_by_key(|image| image.width.unwrap_or(640).abs_diff(640))
             .map_or("", |image| image.url.as_str())
     }
 
@@ -163,9 +164,16 @@ pub struct Playback {
     pub shuffle_state: Option<bool>,
     pub progress_ms: Option<u64>,
     pub item: Option<Item>,
+    pub context: Option<PlaybackContext>,
     pub device: Option<Device>,
     #[serde(default)]
     pub actions: Actions,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PlaybackContext {
+    pub uri: Option<String>,
+    pub name: Option<String>,
 }
 
 impl Playback {

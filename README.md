@@ -39,6 +39,8 @@ The demo is silent and works without a Spotify account. To hear music, choose wh
 
 Copies installed with the Windows installer and the Linux AppImage look for new releases when they open and every six hours. SpotifyRS downloads the update in the background, verifies its checksum, and installs it when you choose **Restart to update** or close the app. The portable ZIP and system packages show a link to the new version instead. Turn this off or check manually in **Settings → Updates**.
 
+To publish an update, bump the app version in `outputs/SpotifyRS/Cargo.toml` and `Cargo.lock`, add matching release notes in `CHANGELOG.md`, and push to `main`. GitHub Actions publishes the release after the Windows and Linux builds and tests pass.
+
 ## Set up playback
 
 | Where you want to listen | What you need | What to do |
@@ -60,6 +62,10 @@ With Soloist connected, paste a Spotify track link into **Home** and choose **Pl
 In your Spotify developer app, register `http://127.0.0.1:8888/callback` as the redirect URI. Copy the **Client ID** to **Connections → Library & Spotify Connect → Authorise library** and complete the sign-in in your browser. You can then browse saved tracks, search by title or artist, and explore playlists with their artwork. Spotify allows track listings for playlists you own or collaborate on. For other playlists, choose **Open in Spotify**. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
 SpotifyRS uses OAuth with PKCE. It stores refresh tokens in Windows Credential Manager or an unlocked Secret Service keyring on Linux. **Forget authorisation** removes the locally saved authorisation.
+
+## Local listening history
+
+Open **History** in the sidebar to replay recent tracks or open recent playlists in Spotify. SpotifyRS keeps up to 100 distinct tracks and 25 playlists on this computer, most recent first. Playlists appear when the player reports the playlist during playback. Demo tracks are excluded. Use **Clear history** to delete the saved entries.
 
 ## Build from source
 

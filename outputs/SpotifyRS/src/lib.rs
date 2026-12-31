@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth;
 mod credentials;
+pub mod history;
 pub mod library;
 pub mod locale;
 pub mod model;

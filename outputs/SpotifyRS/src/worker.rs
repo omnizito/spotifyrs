@@ -1,11 +1,13 @@
 use crate::{
     api::{self, ApiError, SpotifyApi},
     auth,
+    history::{Entries, History},
     library::{self, Library},
     model::{self, Device, Item, Playback, Repeat, DEMO_TRACKS},
 };
 use rand::seq::SliceRandom;
 use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError},
@@ -36,6 +38,7 @@ pub enum Command {
     OpenCollection(String, usize),
     Search(String),
     LoadQueue,
+    ClearHistory,
     PlayTrack(String),
     Demo,
     Logout,
@@ -73,6 +76,7 @@ pub struct Snapshot {
     pub authorizing: bool,
     pub catalog_ready: bool,
     pub library: Arc<Library>,
+    pub history: Arc<Entries>,
     pub search_note: String,
     pub queue_note: String,
     pub results: Arc<[Item]>,
@@ -348,15 +352,19 @@ fn load_library(
 pub fn run(
     receiver: Receiver<Command>,
     cancelled: Arc<AtomicBool>,
+    history_path: Option<PathBuf>,
     mut emit: impl FnMut(Snapshot),
 ) {
+    let mut history = History::load(history_path);
+    let mut state = Snapshot {
+        history: history.entries.clone(),
+        ..Default::default()
+    };
     let client = match api::http_client() {
         Ok(client) => client,
         Err(_) => {
-            emit(Snapshot {
-                status: "Não foi possível iniciar a ligação segura ao Spotify.".into(),
-                ..Default::default()
-            });
+            state.status = "Não foi possível iniciar a ligação segura ao Spotify.".into();
+            emit(state);
             return;
         }
     };
@@ -366,7 +374,9 @@ pub fn run(
     let mut api: Option<SpotifyApi> = None;
     let mut catalog: Option<SpotifyApi> = None;
     let mut library_api = None;
-    let mut state = Snapshot::default();
+    if !state.history.tracks.is_empty() || !state.history.playlists.is_empty() {
+        emit(state.clone());
+    }
     let mut demo_queue = DemoQueue::new(0, false);
     let mut next_poll = Instant::now() + Duration::from_secs(60);
     let mut suspended = false;
@@ -413,6 +423,12 @@ pub fn run(
                 Ok(next) => deferred = Some(next),
                 Err(_) => break,
             }
+        }
+        if matches!(command, Command::ClearHistory) {
+            history.clear();
+            state.history = history.entries.clone();
+            emit(state.clone());
+            continue;
         }
         if polling && matches!(command, Command::Poll) {
             if let Some(restart) = state.restart_repeated_track() {
@@ -835,6 +851,7 @@ pub fn run(
             activate_when_paired = activate;
             state = Snapshot {
                 soloist: true,
+                history: history.entries.clone(),
                 catalog_ready: catalog.is_some() || api.is_some() || library_api.is_some(),
                 library: if state.demo {
                     Arc::new(Library {
@@ -967,6 +984,15 @@ pub fn run(
                         state.fresh = true;
                         deferred =
                             deferred.or(state.update_playback(crate::soloist::playback(&value)));
+                        if state
+                            .playback
+                            .device
+                            .as_ref()
+                            .is_some_and(|device| device.is_active)
+                        {
+                            history.observe(&state.playback, &state.library);
+                            state.history = history.entries.clone();
+                        }
                         state.devices = state.playback.device.clone().into_iter().collect();
                         state.status = "Soloist ligado · reprodução local neste computador".into();
                         if std::mem::take(&mut activate_when_paired)
@@ -1027,6 +1053,7 @@ pub fn run(
                 api = SpotifyApi::restore(client.clone(), id, auth::SCOPES);
                 state = Snapshot {
                     busy: true,
+                    history: history.entries.clone(),
                     authorizing: api.is_none(),
                     catalog_ready: catalog.is_some() || library_api.is_some(),
                     library: if state.demo {
@@ -1070,6 +1097,7 @@ pub fn run(
                 catalog = catalog.or(playback);
                 state = Snapshot {
                     status: "Reprodução desligada.".into(),
+                    history: history.entries.clone(),
                     library: if state.demo {
                         Arc::new(Library {
                             ready: library_api.is_some(),
@@ -1086,6 +1114,7 @@ pub fn run(
                 demo_queue = DemoQueue::new(0, false);
                 state = Snapshot {
                     demo: true,
+                    history: history.entries.clone(),
                     library: Arc::new(library::demo()),
                     fresh: true,
                     catalog_ready: catalog.is_some(),
@@ -1232,6 +1261,8 @@ pub fn run(
             if let Some(ref mut api) = api {
                 result = api.playback().map(|playback| {
                     deferred = deferred.take().or(state.update_playback(playback));
+                    history.observe(&state.playback, &state.library);
+                    state.history = history.entries.clone();
                     state.fresh = true;
                     state.status = if state.playback.device.is_some() {
                         "Ligado ao Spotify · áudio no dispositivo selecionado"
@@ -1304,6 +1335,104 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
     use tungstenite::Message;
+
+    fn run(receiver: Receiver<Command>, cancelled: Arc<AtomicBool>, emit: impl FnMut(Snapshot)) {
+        super::run(receiver, cancelled, None, emit);
+    }
+
+    #[test]
+    fn persists_confirmed_listening_history_and_clears_it_without_readding_current_track() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let first = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa";
+        let second = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb";
+        let playlist = "cccccccccccccccccccccc";
+        let server = std::thread::spawn(move || {
+            for (status, uri) in [
+                ("paused", second),
+                ("playing", first),
+                ("playing", second),
+                ("playing", first),
+                ("playing", first),
+            ] {
+                let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+                let request = socket.read().unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(request.to_text().unwrap()).unwrap()["command"],
+                    "get_state",
+                );
+                let reply = json!({
+                    "type": "playback_state",
+                    "is_active": true,
+                    "status": status,
+                    "item": { "uri": uri, "decorations": { "visual_identity": { "cover": [
+                        { "size": "large", "url": "https://i.scdn.co/image/large" }
+                    ] } } },
+                    "context": { "uri": format!("spotify:playlist:{playlist}"), "name": "Viagem" }
+                });
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .unwrap();
+            }
+        });
+        let path =
+            std::env::temp_dir().join(format!("spotifyrs-history-{}.json", rand::random::<u64>()));
+        let worker_path = path.clone();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (events, updates) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            super::run(
+                rx,
+                Arc::new(AtomicBool::new(false)),
+                Some(worker_path),
+                |state| {
+                    events.send(state).unwrap();
+                },
+            );
+        });
+        let snapshot = || updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        tx.send(Command::Soloist {
+            address,
+            activate: false,
+        })
+        .unwrap();
+        assert!(snapshot().history.tracks.is_empty());
+        for uri in [first, second, first] {
+            tx.send(Command::Refresh).unwrap();
+            assert_eq!(snapshot().history.tracks[0].uri, uri);
+        }
+        let persisted = History::load(Some(path.clone())).entries;
+        assert_eq!(
+            persisted
+                .tracks
+                .iter()
+                .map(|track| track.uri.as_str())
+                .collect::<Vec<_>>(),
+            [first, second]
+        );
+        assert_eq!(persisted.playlists.len(), 1);
+        assert_eq!(
+            persisted.tracks[0].artwork_url(),
+            "https://i.scdn.co/image/large"
+        );
+        assert_eq!(persisted.playlists[0].id, playlist);
+        assert_eq!(persisted.playlists[0].name.as_deref(), Some("Viagem"));
+
+        tx.send(Command::ClearHistory).unwrap();
+        assert!(snapshot().history.tracks.is_empty());
+        tx.send(Command::Refresh).unwrap();
+        assert!(snapshot().history.playlists.is_empty());
+        tx.send(Command::Demo).unwrap();
+        assert!(snapshot().demo);
+        tx.send(Command::Toggle).unwrap();
+        assert!(snapshot().history.tracks.is_empty());
+        tx.send(Command::Stop).unwrap();
+        worker.join().unwrap();
+        server.join().unwrap();
+        let persisted = History::load(Some(path.clone())).entries;
+        assert!(persisted.tracks.is_empty() && persisted.playlists.is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn soloist_shuffle_and_repeat_follow_confirmed_playback_state() {

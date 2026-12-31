@@ -1,4 +1,4 @@
-use crate::model::{Artist, Device, Item, Playback, Repeat};
+use crate::model::{Album, AlbumImage, Artist, Device, Item, Playback, Repeat};
 use serde_json::{json, Value};
 use std::{
     net::{SocketAddr, TcpStream},
@@ -181,6 +181,7 @@ pub fn playback(v: &Value) -> Playback {
         shuffle_state: v["options"]["shuffle"].as_bool(),
         progress_ms,
         item: entity_item(&v["item"]),
+        context: serde_json::from_value(v["context"].clone()).ok(),
         device: Some(Device {
             id: Some("soloist".into()),
             name: "Soloist · este computador".into(),
@@ -220,6 +221,23 @@ fn entity_item(entity: &Value) -> Option<Item> {
         .pointer("/decorations/identity/name")
         .and_then(Value::as_str)
         .or_else(|| (!uri.is_empty()).then_some("Faixa Spotify"))?;
+    let images: Vec<_> = entity
+        .pointer("/decorations/visual_identity/cover")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|cover| {
+            let url = cover["url"].as_str()?.to_owned();
+            let width = match cover["size"].as_str() {
+                Some("small") => Some(64),
+                Some("default") => Some(300),
+                Some("large") => Some(640),
+                Some("xlarge") => Some(1000),
+                _ => None,
+            };
+            Some(AlbumImage { url, width })
+        })
+        .collect();
     let mut item = Item {
         uri: uri.into(),
         name: name.into(),
@@ -239,6 +257,7 @@ fn entity_item(entity: &Value) -> Option<Item> {
                     .map(|name| Artist { name: name.into() })
             })
             .collect(),
+        album: (!images.is_empty()).then_some(Album { images }),
         ..Default::default()
     };
     if let Some(uri) = crate::model::track_uri(uri) {
@@ -273,6 +292,21 @@ mod tests {
         assert!(!p.permits("skipping_next"));
         assert_eq!(p.device.as_ref().unwrap().adjustable_volume(), Some(63));
         assert_eq!(p.item.unwrap().name, "Teste");
+    }
+
+    #[test]
+    fn reads_cover_art_and_prefers_the_large_variant() {
+        let item = entity_item(&json!({
+            "uri": "spotify:track:6rqhFgbbKwnb9MLmUQDhG6",
+            "decorations": {"visual_identity": {"cover": [
+                {"size": "small", "url": "https://i.scdn.co/image/small"},
+                {"size": "default", "url": "https://i.scdn.co/image/default"},
+                {"size": "xlarge", "url": "https://i.scdn.co/image/xlarge"},
+                {"size": "large", "url": "https://i.scdn.co/image/large"}
+            ]}}
+        }))
+        .unwrap();
+        assert_eq!(item.artwork_url(), "https://i.scdn.co/image/large");
     }
 
     #[test]

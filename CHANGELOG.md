@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.8
+
+- The sidebar history saves recent tracks and playlists locally, with options to replay tracks, open playlists and clear the history.
+- Track covers load from Soloist and Spotify in the history, queue and player, with higher-resolution artwork where available.
+- Pushing a new app version to `main` publishes a GitHub release after the Windows and Linux builds pass.
+
 ## v0.1.7
 
 - The volume now changes while you drag the slider, and the other controls stay available while it moves.

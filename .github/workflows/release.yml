@@ -94,22 +94,49 @@ jobs:
           path: outputs/SpotifyRS/dist/*
           if-no-files-found: error
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    concurrency: spotifyrs-publish
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' outputs/SpotifyRS/Cargo.toml)
+          tag="v$version"
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          latest=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' <<< "$releases" | sort -V | tail -n 1)
+          if [[ -n "$latest" && "$(printf '%s\n' "$tag" "$latest" | sort -V | head -n 1)" == "$tag" ]]; then
+            echo "$tag is already published or older than $latest."
+            exit 0
+          fi
+          commit=$(git rev-parse HEAD)
+          refs=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          existing=$(awk 'END {print $1}' <<< "$refs")
+          if [[ -n "$existing" && "$existing" != "$commit" ]]; then
+            echo "$tag points to a different commit." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
+        if: steps.version.outputs.tag != ''
         with:
           path: dist
           merge-multiple: true
       - working-directory: dist
+        if: steps.version.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           sha256sum SpotifyRS-Windows-x64-Setup.exe SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage > SHA256SUMS.txt
           awk -v heading="## $TAG" '
@@ -118,4 +145,4 @@ jobs:
             selected { print }
           ' ../CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
           test -s "$RUNNER_TEMP/release-notes.md"
-          gh release create "$TAG" --verify-tag --title "SpotifyRS $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" SpotifyRS-Windows-x64-Setup.exe SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage SHA256SUMS.txt
+          gh release create "$TAG" --target "$COMMIT" --latest --title "SpotifyRS $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" SpotifyRS-Windows-x64-Setup.exe SpotifyRS-Windows-x64.zip SpotifyRS-Linux-x86_64.AppImage SHA256SUMS.txt
