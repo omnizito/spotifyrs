@@ -67,6 +67,8 @@ SpotifyRS uses OAuth with PKCE. It stores refresh tokens in Windows Credential M
 
 Open **History** in the sidebar to replay recent tracks or open recent playlists in Spotify. SpotifyRS keeps up to 100 distinct tracks and 25 playlists on this computer, most recent first. Playlists appear when the player reports the playlist during playback. Demo tracks are excluded. Use **Clear history** to delete the saved entries.
 
+When you open **History**, SpotifyRS can retrieve missing cover art from Spotify using the saved track IDs.
+
 ## Build from source
 
 From the repository root, use a recent stable Rust toolchain. For Windows with MSVC, install Visual Studio Build Tools with the C++ tools and Windows SDK. On Linux, the build needs a C/C++ toolchain, pkg-config, and the OpenSSL and Fontconfig development packages. Run the app in an X11 or Wayland session.
